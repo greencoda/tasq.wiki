@@ -1,0 +1,3183 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>tasq: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/greencoda/tasq/cleaner.go (100.0%)</option>
+				
+				<option value="file1">github.com/greencoda/tasq/client.go (100.0%)</option>
+				
+				<option value="file2">github.com/greencoda/tasq/consumer.go (100.0%)</option>
+				
+				<option value="file3">github.com/greencoda/tasq/inspector.go (100.0%)</option>
+				
+				<option value="file4">github.com/greencoda/tasq/producer.go (100.0%)</option>
+				
+				<option value="file5">github.com/greencoda/tasq/repository/mysql/mysql.go (100.0%)</option>
+				
+				<option value="file6">github.com/greencoda/tasq/repository/mysql/mysqlTask.go (100.0%)</option>
+				
+				<option value="file7">github.com/greencoda/tasq/repository/mysql/options.go (100.0%)</option>
+				
+				<option value="file8">github.com/greencoda/tasq/repository/postgres/options.go (100.0%)</option>
+				
+				<option value="file9">github.com/greencoda/tasq/repository/postgres/postgres.go (100.0%)</option>
+				
+				<option value="file10">github.com/greencoda/tasq/repository/postgres/postgresTask.go (100.0%)</option>
+				
+				<option value="file11">github.com/greencoda/tasq/task.go (100.0%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package tasq
+
+import (
+        "context"
+        "fmt"
+        "time"
+)
+
+const defaultTaskAgeLimit = 15 * time.Minute
+
+// Cleaner is a service instance created by a Client with reference to that client
+// and the task age limit parameter.
+type Cleaner struct {
+        client *Client
+
+        taskAgeLimit time.Duration
+}
+
+// NewCleaner creates a new cleaner with a reference to the original tasq client.
+func (c *Client) NewCleaner() *Cleaner <span class="cov8" title="1">{
+        return &amp;Cleaner{
+                client: c,
+
+                taskAgeLimit: defaultTaskAgeLimit,
+        }
+}</span>
+
+// WithTaskAge defines the minimum time duration that must have passed since the creation of a finished task
+// in order for it to be eligible for cleanup when the Cleaner's Clean() method is called.
+//
+// Default value: 15 minutes.
+func (c *Cleaner) WithTaskAge(taskAge time.Duration) *Cleaner <span class="cov8" title="1">{
+        c.taskAgeLimit = taskAge
+
+        return c
+}</span>
+
+// Clean will initiate the removal of finished (either succeeded or failed) tasks from the tasks table
+// if they have been created long enough ago for them to be eligible.
+func (c *Cleaner) Clean(ctx context.Context) (int64, error) <span class="cov8" title="1">{
+        cleanedTaskCount, err := c.client.repository.CleanTasks(ctx, c.taskAgeLimit)
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("failed to clean tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return cleanedTaskCount, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">// Package tasq provides a task queue implementation compapible with multiple repositories
+package tasq
+
+// Client wraps the tasq repository interface which is used
+// by the different services to access the database.
+type Client struct {
+        repository IRepository
+}
+
+// NewClient creates a new tasq client instance with the provided tasq.
+func NewClient(repository IRepository) *Client <span class="cov8" title="1">{
+        return &amp;Client{
+                repository: repository,
+        }
+}</span>
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package tasq
+
+import (
+        "context"
+        "errors"
+        "fmt"
+        "io"
+        "log"
+        "sync"
+        "time"
+
+        "github.com/benbjohnson/clock"
+        "github.com/google/uuid"
+)
+
+// Collection of consumer errors.
+var (
+        ErrConsumerAlreadyRunning    = errors.New("consumer has already been started")
+        ErrConsumerAlreadyStopped    = errors.New("consumer has already been stopped")
+        ErrCouldNotActivateTasks     = errors.New("a number of tasks could not be activated")
+        ErrCouldNotPollTasks         = errors.New("could not poll tasks")
+        ErrCouldNotPingTasks         = errors.New("could not ping tasks")
+        ErrTaskTypeAlreadyLearned    = errors.New("task with this type already learned")
+        ErrTaskTypeNotFound          = errors.New("task with this type not found")
+        ErrTaskTypeNotKnown          = errors.New("task with this type is not known by this consumer")
+        ErrUnknownPollStrategy       = errors.New("unknown poll strategy")
+        ErrVisibilityTimeoutTooShort = errors.New("visibility timeout must be longer than poll interval")
+)
+
+// Logger is the interface used for event logging during task consumption.
+type Logger interface {
+        Print(v ...any)
+        Printf(format string, v ...any)
+}
+
+// HandlerFunc is the function signature for the handler functions that are used to process tasks.
+type HandlerFunc func(task *Task) error
+
+// PollStrategy is the label assigned to the ordering by which tasks are polled for consumption.
+type PollStrategy string
+
+// Collection of pollStrategies.
+const (
+        PollStrategyByCreatedAt PollStrategy = "pollByCreatedAt" // Poll by oldest tasks first
+        PollStrategyByPriority  PollStrategy = "pollByPriority"  // Poll by highest priority task first
+)
+
+const (
+        defaultQueue               = ""
+        defaultChannelSize         = 10
+        defaultPollInterval        = 5 * time.Second
+        defaultPollStrategy        = PollStrategyByCreatedAt
+        defaultPollLimit           = 10
+        defaultAutoDeleteOnSuccess = false
+        defaultMaxActiveTasks      = 10
+        defaultVisibilityTimeout   = 15 * time.Second
+)
+
+// NoopLogger discards the log messages written to it.
+func NoopLogger() *log.Logger <span class="cov8" title="1">{
+        return log.New(io.Discard, "", 0)
+}</span>
+
+// Consumer is a service instance created by a Client with reference to that client
+// and the various parameters that define the task consumption behaviour.
+type Consumer struct {
+        running             bool
+        autoDeleteOnSuccess bool
+        channelSize         int
+        pollLimit           int
+        maxActiveTasks      int
+        pollInterval        time.Duration
+        pollStrategy        PollStrategy
+
+        wg sync.WaitGroup
+
+        channel chan *func()
+        client  *Client
+        clock   clock.Clock
+        logger  Logger
+
+        handlerFuncMap map[string]HandlerFunc
+
+        activeMutex sync.RWMutex
+        activeTasks map[uuid.UUID]struct{}
+
+        visibilityTimeout time.Duration
+        queues            []string
+
+        stop chan struct{}
+}
+
+// NewConsumer creates a new consumer with a reference to the original tasq client
+// and default consumer parameters.
+func (c *Client) NewConsumer() *Consumer <span class="cov8" title="1">{
+        return &amp;Consumer{
+                running:             false,
+                autoDeleteOnSuccess: defaultAutoDeleteOnSuccess,
+                channelSize:         defaultChannelSize,
+                pollLimit:           defaultPollLimit,
+                maxActiveTasks:      defaultMaxActiveTasks,
+                pollInterval:        defaultPollInterval,
+                pollStrategy:        defaultPollStrategy,
+
+                wg: sync.WaitGroup{},
+
+                channel: nil,
+                client:  c,
+                clock:   clock.New(),
+                logger:  NoopLogger(),
+
+                handlerFuncMap: make(map[string]HandlerFunc),
+
+                activeMutex: sync.RWMutex{},
+                activeTasks: make(map[uuid.UUID]struct{}),
+
+                visibilityTimeout: defaultVisibilityTimeout,
+                queues:            []string{defaultQueue},
+
+                stop: make(chan struct{}, 1),
+        }
+}</span>
+
+// WithChannelSize sets the size of the buffered channel used for outputting the polled messages to.
+//
+// Default value: 10.
+func (c *Consumer) WithChannelSize(channelSize int) *Consumer <span class="cov8" title="1">{
+        c.channelSize = channelSize
+
+        return c
+}</span>
+
+// WithLogger sets the Logger interface that is used for event logging during task consumption.
+//
+// Default value: NoopLogger.
+func (c *Consumer) WithLogger(logger Logger) *Consumer <span class="cov8" title="1">{
+        c.logger = logger
+
+        return c
+}</span>
+
+// WithPollInterval sets the interval at which the consumer will try and poll for new tasks to be executed
+// must not be greater than or equal to visibility timeout.
+//
+// Default value: 5 seconds.
+func (c *Consumer) WithPollInterval(pollInterval time.Duration) *Consumer <span class="cov8" title="1">{
+        c.pollInterval = pollInterval
+
+        return c
+}</span>
+
+// WithPollLimit sets the maximum number of messages polled from the task queue.
+//
+// Default value: 10.
+func (c *Consumer) WithPollLimit(pollLimit int) *Consumer <span class="cov8" title="1">{
+        c.pollLimit = pollLimit
+
+        return c
+}</span>
+
+// WithPollStrategy sets the ordering to be used when polling for tasks from the task queue.
+//
+// Default value: PollStrategyByCreatedAt.
+func (c *Consumer) WithPollStrategy(pollStrategy PollStrategy) *Consumer <span class="cov8" title="1">{
+        c.pollStrategy = pollStrategy
+
+        return c
+}</span>
+
+// WithAutoDeleteOnSuccess sets whether successful tasks should be automatically deleted from the task queue
+// by the consumer.
+//
+// Default value: false.
+func (c *Consumer) WithAutoDeleteOnSuccess(autoDeleteOnSuccess bool) *Consumer <span class="cov8" title="1">{
+        c.autoDeleteOnSuccess = autoDeleteOnSuccess
+
+        return c
+}</span>
+
+// WithMaxActiveTasks sets the maximum number of tasks a consumer can have enqueued at the same time
+// before polling for additional ones.
+//
+// Default value: 10.
+func (c *Consumer) WithMaxActiveTasks(maxActiveTasks int) *Consumer <span class="cov8" title="1">{
+        c.maxActiveTasks = maxActiveTasks
+
+        return c
+}</span>
+
+// WithVisibilityTimeout sets the duration by which each ping will extend a task's visibility timeout;
+// Once this timeout is up, a consumer instance may receive the task again.
+//
+// Default value: 15 seconds.
+func (c *Consumer) WithVisibilityTimeout(visibilityTimeout time.Duration) *Consumer <span class="cov8" title="1">{
+        c.visibilityTimeout = visibilityTimeout
+
+        return c
+}</span>
+
+// WithQueues sets the queues from which the consumer may poll for tasks.
+//
+// Default value: empty slice of strings.
+func (c *Consumer) WithQueues(queues ...string) *Consumer <span class="cov8" title="1">{
+        c.queues = queues
+
+        return c
+}</span>
+
+// Learn sets a handler function for the specified taskType.
+// If override is false and a handler function is already set for the specified
+// taskType, it'll return an error.
+func (c *Consumer) Learn(taskType string, f HandlerFunc, override bool) error <span class="cov8" title="1">{
+        if _, exists := c.handlerFuncMap[taskType]; exists &amp;&amp; !override </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %s", ErrTaskTypeAlreadyLearned, taskType)
+        }</span>
+
+        <span class="cov8" title="1">c.handlerFuncMap[taskType] = f
+
+        return nil</span>
+}
+
+// Forget removes a handler function for the specified taskType from the map of
+// learned handler functions.
+// If the specified taskType does not exist, it'll return an error.
+func (c *Consumer) Forget(taskType string) error <span class="cov8" title="1">{
+        if _, exists := c.handlerFuncMap[taskType]; !exists </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %s", ErrTaskTypeNotFound, taskType)
+        }</span>
+
+        <span class="cov8" title="1">delete(c.handlerFuncMap, taskType)
+
+        return nil</span>
+}
+
+// Start launches the go routine which manages the pinging and polling of tasks
+// for the consumer, or returns an error if the consumer is not properly configured.
+func (c *Consumer) Start(ctx context.Context) error <span class="cov8" title="1">{
+        if c.isRunning() </span><span class="cov8" title="1">{
+                return ErrConsumerAlreadyRunning
+        }</span>
+
+        <span class="cov8" title="1">if c.visibilityTimeout &lt;= c.pollInterval </span><span class="cov8" title="1">{
+                return ErrVisibilityTimeoutTooShort
+        }</span>
+
+        <span class="cov8" title="1">c.setRunning(true)
+
+        c.channel = make(chan *func(), c.channelSize)
+
+        ticker := c.clock.Ticker(c.pollInterval)
+
+        go c.processLoop(ctx, ticker)
+
+        return nil</span>
+}
+
+// Stop sends the termination signal to the consumer so it'll no longer poll for news tasks.
+func (c *Consumer) Stop() error <span class="cov8" title="1">{
+        if !c.isRunning() </span><span class="cov8" title="1">{
+                return ErrConsumerAlreadyStopped
+        }</span>
+
+        <span class="cov8" title="1">c.stop &lt;- struct{}{}
+
+        return nil</span>
+}
+
+// Channel returns a read-only channel where the polled jobs can be read from.
+func (c *Consumer) Channel() &lt;-chan *func() <span class="cov8" title="1">{
+        return c.channel
+}</span>
+
+func (c *Consumer) isRunning() bool <span class="cov8" title="1">{
+        return c.running
+}</span>
+
+func (c *Consumer) setRunning(isRunning bool) <span class="cov8" title="1">{
+        c.running = isRunning
+}</span>
+
+func (c *Consumer) registerTaskStart(ctx context.Context, task *Task) <span class="cov8" title="1">{
+        _, err := c.client.repository.RegisterStart(ctx, task)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+}
+
+func (c *Consumer) registerTaskError(ctx context.Context, task *Task, taskError error) <span class="cov8" title="1">{
+        _, err := c.client.repository.RegisterError(ctx, task, taskError)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">if task.MaxReceives &gt; 0 &amp;&amp; (task.ReceiveCount) &gt;= task.MaxReceives </span><span class="cov8" title="1">{
+                c.registerTaskFail(ctx, task)
+        }</span> else<span class="cov8" title="1"> {
+                c.requeueTask(ctx, task)
+        }</span>
+}
+
+func (c *Consumer) registerTaskSuccess(ctx context.Context, task *Task) <span class="cov8" title="1">{
+        if c.autoDeleteOnSuccess </span><span class="cov8" title="1">{
+                err := c.client.repository.DeleteTask(ctx, task, false)
+                if err != nil </span><span class="cov8" title="1">{
+                        panic(err)</span>
+                }
+        } else<span class="cov8" title="1"> {
+                _, err := c.client.repository.RegisterFinish(ctx, task, StatusSuccessful)
+                if err != nil </span><span class="cov8" title="1">{
+                        panic(err)</span>
+                }
+        }
+
+        <span class="cov8" title="1">c.removeFromActiveTasks(task)</span>
+}
+
+func (c *Consumer) registerTaskFail(ctx context.Context, task *Task) <span class="cov8" title="1">{
+        _, err := c.client.repository.RegisterFinish(ctx, task, StatusFailed)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">c.removeFromActiveTasks(task)</span>
+}
+
+func (c *Consumer) requeueTask(ctx context.Context, task *Task) <span class="cov8" title="1">{
+        _, err := c.client.repository.RequeueTask(ctx, task)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">c.removeFromActiveTasks(task)</span>
+}
+
+func (c *Consumer) getActiveTaskCount() int <span class="cov8" title="1">{
+        return len(c.activeTasks)
+}</span>
+
+func (c *Consumer) removeFromActiveTasks(task *Task) <span class="cov8" title="1">{
+        c.activeMutex.Lock()
+        delete(c.activeTasks, task.ID)
+        c.activeMutex.Unlock()
+}</span>
+
+func (c *Consumer) getActiveTaskIDs() []uuid.UUID <span class="cov8" title="1">{
+        activeTaskIDs := make([]uuid.UUID, 0, len(c.activeTasks))
+
+        for taskID := range c.activeTasks </span><span class="cov8" title="1">{
+                activeTaskIDs = append(activeTaskIDs, taskID)
+        }</span>
+
+        <span class="cov8" title="1">return activeTaskIDs</span>
+}
+
+func (c *Consumer) getKnownTaskTypes() []string <span class="cov8" title="1">{
+        taskTypes := make([]string, 0, len(c.handlerFuncMap))
+
+        for taskType := range c.handlerFuncMap </span><span class="cov8" title="1">{
+                taskTypes = append(taskTypes, taskType)
+        }</span>
+
+        <span class="cov8" title="1">return taskTypes</span>
+}
+
+func (c *Consumer) getPollOrdering() (Ordering, error) <span class="cov8" title="1">{
+        switch c.pollStrategy </span>{
+        case PollStrategyByCreatedAt:<span class="cov8" title="1">
+                return OrderingCreatedAtFirst, nil</span>
+        case PollStrategyByPriority:<span class="cov8" title="1">
+                return OrderingPriorityFirst, nil</span>
+        default:<span class="cov8" title="1">
+                return -1, fmt.Errorf("%w: %s", ErrUnknownPollStrategy, c.pollStrategy)</span>
+        }
+}
+
+func (c *Consumer) getPollQuantity() int <span class="cov8" title="1">{
+        taskCapacity := c.maxActiveTasks - len(c.activeTasks)
+
+        if c.pollLimit &lt; taskCapacity </span><span class="cov8" title="1">{
+                return c.pollLimit
+        }</span>
+
+        <span class="cov8" title="1">return taskCapacity</span>
+}
+
+func (c *Consumer) processLoop(ctx context.Context, ticker *clock.Ticker) <span class="cov8" title="1">{
+        c.wg.Add(1)
+        defer c.wg.Done()
+        defer c.logger.Print("processing stopped")
+        defer ticker.Stop()
+
+        var (
+                tasks []*Task
+                err   error
+        )
+
+        for </span><span class="cov8" title="1">{
+                err = c.pingActiveTasks(ctx)
+                if err != nil </span><span class="cov8" title="1">{
+                        c.logger.Printf("error pinging active tasks: %s", err)
+                }</span>
+
+                <span class="cov8" title="1">if c.isRunning() </span><span class="cov8" title="1">{
+                        tasks, err = c.pollForTasks(ctx)
+                        if err != nil </span><span class="cov8" title="1">{
+                                c.logger.Printf("error polling for tasks: %s", err)
+                        }</span>
+
+                        <span class="cov8" title="1">err = c.activateTasks(ctx, tasks)
+                        if err != nil </span><span class="cov8" title="1">{
+                                c.logger.Printf("error activating tasks: %s", err)
+                        }</span>
+                } else<span class="cov8" title="1"> if c.getActiveTaskCount() == 0 </span><span class="cov8" title="1">{
+                        return
+                }</span>
+
+                <span class="cov8" title="1">select </span>{
+                case &lt;-c.stop:<span class="cov8" title="1">
+                        c.setRunning(false)
+                        close(c.channel)</span>
+                case &lt;-ticker.C:<span class="cov8" title="1">
+                        continue</span>
+                }
+        }
+}
+
+func (c *Consumer) pollForTasks(ctx context.Context) ([]*Task, error) <span class="cov8" title="1">{
+        pollOrdering, err := c.getPollOrdering()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">tasks, err := c.client.repository.PollTasks(ctx, c.getKnownTaskTypes(), c.queues, c.visibilityTimeout, pollOrdering, c.getPollQuantity())
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", ErrCouldNotPollTasks, err)
+        }</span>
+
+        <span class="cov8" title="1">return tasks, nil</span>
+}
+
+func (c *Consumer) pingActiveTasks(ctx context.Context) error <span class="cov8" title="1">{
+        _, err := c.client.repository.PingTasks(ctx, c.getActiveTaskIDs(), c.visibilityTimeout)
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", ErrCouldNotPingTasks, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func (c *Consumer) activateTasks(ctx context.Context, tasks []*Task) error <span class="cov8" title="1">{
+        var errors []error
+
+        for _, task := range tasks </span><span class="cov8" title="1">{
+                err := c.activateTask(ctx, task)
+                if err != nil </span><span class="cov8" title="1">{
+                        errors = append(errors, err)
+
+                        c.registerTaskFail(ctx, task)
+                }</span>
+        }
+
+        <span class="cov8" title="1">if len(errors) &gt; 0 </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %v", ErrCouldNotActivateTasks, len(errors))
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func (c *Consumer) activateTask(ctx context.Context, task *Task) error <span class="cov8" title="1">{
+        job, err := c.createJobFromTask(ctx, task)
+        if err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">c.activeMutex.Lock()
+        c.activeTasks[task.ID] = struct{}{}
+        c.activeMutex.Unlock()
+
+        c.channel &lt;- job
+
+        return nil</span>
+}
+
+func (c *Consumer) createJobFromTask(ctx context.Context, task *Task) (*func(), error) <span class="cov8" title="1">{
+        if handlerFunc, ok := c.handlerFuncMap[task.Type]; ok </span><span class="cov8" title="1">{
+                return c.newJob(ctx, c, handlerFunc, task), nil
+        }</span>
+
+        <span class="cov8" title="1">return nil, fmt.Errorf("%w: %s", ErrTaskTypeNotKnown, task.Type)</span>
+}
+
+func (c *Consumer) newJob(ctx context.Context, consumer *Consumer, f HandlerFunc, task *Task) *func() <span class="cov8" title="1">{
+        job := func() </span><span class="cov8" title="1">{
+                consumer.registerTaskStart(ctx, task)
+
+                if err := f(task); err == nil </span><span class="cov8" title="1">{
+                        consumer.registerTaskSuccess(ctx, task)
+                }</span> else<span class="cov8" title="1"> {
+                        consumer.registerTaskError(ctx, task, err)
+                }</span>
+        }
+
+        <span class="cov8" title="1">return &amp;job</span>
+}
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">package tasq
+
+import (
+        "context"
+        "fmt"
+)
+
+// Inspector is a service instance created by a Client with reference to that client
+// with the purpose of enabling the observation of tasks.
+type Inspector struct {
+        client *Client
+}
+
+// NewInspector creates a new inspector with a reference to the original tasq client.
+func (c *Client) NewInspector() *Inspector <span class="cov8" title="1">{
+        return &amp;Inspector{
+                client: c,
+        }
+}</span>
+
+// Count returns a the total number of tasks based on the supplied filter arguments.
+func (o *Inspector) Count(ctx context.Context, taskStatuses []TaskStatus, taskTypes, queues []string) (int64, error) <span class="cov8" title="1">{
+        count, err := o.client.repository.CountTasks(ctx, taskStatuses, taskTypes, queues)
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("error counting tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return count, nil</span>
+}
+
+// Scan returns a list of tasks based on the supplied filter arguments.
+func (o *Inspector) Scan(ctx context.Context, taskStatuses []TaskStatus, taskTypes, queues []string, ordering Ordering, limit int) ([]*Task, error) <span class="cov8" title="1">{
+        tasks, err := o.client.repository.ScanTasks(ctx, taskStatuses, taskTypes, queues, ordering, limit)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("error scanning tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return tasks, nil</span>
+}
+
+// Purge will remove all tasks based on the supplied filter arguments.
+func (o *Inspector) Purge(ctx context.Context, safeDelete bool, taskStatuses []TaskStatus, taskTypes, queues []string) (int64, error) <span class="cov8" title="1">{
+        count, err := o.client.repository.PurgeTasks(ctx, taskStatuses, taskTypes, queues, safeDelete)
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("error purging tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return count, nil</span>
+}
+
+// Delete will remove the supplied tasks.
+func (o *Inspector) Delete(ctx context.Context, safeDelete bool, tasks ...*Task) error <span class="cov8" title="1">{
+        for _, task := range tasks </span><span class="cov8" title="1">{
+                if err := o.client.repository.DeleteTask(ctx, task, safeDelete); err != nil </span><span class="cov8" title="1">{
+                        return fmt.Errorf("error removing task: %w", err)
+                }</span>
+        }
+
+        <span class="cov8" title="1">return nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package tasq
+
+import (
+        "context"
+        "errors"
+        "fmt"
+)
+
+// Producer is a service instance created by a Client with reference to that client
+// with the purpose of enabling the submission of new tasks.
+type Producer struct {
+        client *Client
+}
+
+// NewProducer creates a new consumer with a reference to the original tasq client.
+func (c *Client) NewProducer() *Producer <span class="cov8" title="1">{
+        return &amp;Producer{
+                client: c,
+        }
+}</span>
+
+// Submit constructs and submits a new task to the queue based on the supplied arguments.
+func (p *Producer) Submit(ctx context.Context, taskType string, taskArgs any, queue string, priority int16, maxReceives int32) (*Task, error) <span class="cov8" title="1">{
+        newTask, err := NewTask(taskType, taskArgs, queue, priority, maxReceives)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("error creating task: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return p.SubmitTask(ctx, newTask)</span>
+}
+
+// SubmitTask submits an existing task struct to the queue based on the supplied arguments.
+//
+// If the task has a dedup key and an open task with the same type and key already
+// exists, no new task is created: the existing task is returned together with an
+// error wrapping ErrDuplicateTask (check with errors.Is). In every other error case
+// the returned task is nil.
+func (p *Producer) SubmitTask(ctx context.Context, task *Task) (*Task, error) <span class="cov8" title="1">{
+        submittedTask, err := p.client.repository.SubmitTask(ctx, task)
+        if err != nil </span><span class="cov8" title="1">{
+                if errors.Is(err, ErrDuplicateTask) &amp;&amp; submittedTask != nil </span><span class="cov8" title="1">{
+                        return submittedTask, fmt.Errorf("error submitting task: %w", err)
+                }</span>
+
+                <span class="cov8" title="1">return nil, fmt.Errorf("error submitting task: %w", err)</span>
+        }
+
+        <span class="cov8" title="1">return submittedTask, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">// Package mysql provides the implementation of a tasq repository in MySQL
+package mysql
+
+import (
+        "bytes"
+        "context"
+        "database/sql"
+        "errors"
+        "fmt"
+        "strings"
+        "text/template"
+        "time"
+
+        mysqldriver "github.com/go-sql-driver/mysql"
+        "github.com/google/uuid"
+        "github.com/greencoda/tasq"
+        "github.com/jmoiron/sqlx"
+        "github.com/lib/pq"
+)
+
+const driverName = "mysql"
+
+const (
+        defaultTableName = "tasks"
+
+        // mysqlDuplicateEntry is the MySQL error number for ER_DUP_ENTRY.
+        mysqlDuplicateEntry = 1062
+)
+
+var (
+        errDedupSubmitExhausted       = errors.New("failed to submit task with dedup key: conflicting task kept disappearing")
+        errUnexpectedDataSourceType   = errors.New("unexpected dataSource type")
+        errFailedToBeginTx            = errors.New("failed to begin transaction")
+        errFailedToCommitTx           = errors.New("failed to commit transaction")
+        errFailedToExecuteSelect      = errors.New("failed to execute select query")
+        errFailedToExecuteUpdate      = errors.New("failed to execute update query")
+        errFailedToExecuteDelete      = errors.New("failed to execute delete query")
+        errFailedToExecuteInsert      = errors.New("failed to execute insert query")
+        errFailedToExecuteCreateTable = errors.New("failed to execute create table query")
+        errFailedGetRowsAffected      = errors.New("failed to get rows affected by query")
+)
+
+// Repository implements the menthods necessary for tasq to work in MySQL.
+type Repository struct {
+        db         *sqlx.DB
+        schemaName *string
+        tableName  string
+}
+
+// NewRepository creates a new MySQL Repository instance.
+func NewRepository(dataSource any, prefix string, options ...Option) (*Repository, error) <span class="cov8" title="1">{
+        switch d := dataSource.(type) </span>{
+        case string:<span class="cov8" title="1">
+                return newRepositoryFromDSN(d, prefix, options)</span>
+        case *sql.DB:<span class="cov8" title="1">
+                return newRepositoryFromDB(d, prefix, options)</span>
+        }
+
+        <span class="cov8" title="1">return nil, fmt.Errorf("%w: %T", errUnexpectedDataSourceType, dataSource)</span>
+}
+
+func newRepositoryFromDSN(dsn string, prefix string, options []Option) (*Repository, error) <span class="cov8" title="1">{
+        dbx, err := sqlx.Open(driverName, dsn)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("failed to open DB from dsn: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">tableName := defaultTableName
+        if prefix != "" </span><span class="cov8" title="1">{
+                tableName = prefix + "_" + defaultTableName
+        }</span>
+
+        <span class="cov8" title="1">repository := &amp;Repository{
+                db:        dbx,
+                tableName: tableName,
+        }
+
+        for _, option := range options </span><span class="cov8" title="1">{
+                repository = option(repository)(repository)
+        }</span>
+
+        <span class="cov8" title="1">return repository, nil</span>
+}
+
+func newRepositoryFromDB(db *sql.DB, prefix string, options []Option) (*Repository, error) <span class="cov8" title="1">{
+        dbx := sqlx.NewDb(db, driverName)
+
+        tableName := defaultTableName
+        if prefix != "" </span><span class="cov8" title="1">{
+                tableName = prefix + "_" + defaultTableName
+        }</span>
+
+        <span class="cov8" title="1">repository := &amp;Repository{
+                db:        dbx,
+                tableName: tableName,
+        }
+
+        for _, option := range options </span><span class="cov8" title="1">{
+                repository = option(repository)(repository)
+        }</span>
+
+        <span class="cov8" title="1">return repository, nil</span>
+}
+
+// Migrate prepares the database by adding the tasks table.
+func (d *Repository) Migrate(ctx context.Context) error <span class="cov8" title="1">{
+        if err := d.migrateSchema(ctx); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">if err := d.migrateTable(ctx); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// PingTasks pings a list of tasks by their ID
+// and extends their invisibility timestamp with the supplied timeout parameter.
+func (d *Repository) PingTasks(ctx context.Context, taskIDs []uuid.UUID, visibilityTimeout time.Duration) ([]*tasq.Task, error) <span class="cov8" title="1">{
+        if len(taskIDs) == 0 </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, nil
+        }</span>
+
+        <span class="cov8" title="1">const (
+                updatePingedTasksSQLTemplate = `UPDATE
+                        {{.tableName}}
+                SET
+                        visible_at = :visibleAt
+                WHERE
+                        id IN (:pingedTaskIDs);`
+                selectPingedTasksSQLTemplate = `SELECT 
+                        * 
+                FROM 
+                        {{.tableName}}
+                WHERE
+                        id IN (:pingedTaskIDs);`
+        )
+
+        tx, err := d.db.Beginx()
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToBeginTx, err)
+        }</span>
+
+        <span class="cov8" title="1">defer rollback(tx)
+
+        var (
+                pingTime                                      = time.Now()
+                updatePingedTasksQuery, updatePingedTasksArgs = d.getQueryWithTableName(updatePingedTasksSQLTemplate, map[string]any{
+                        "visibleAt":     timeToString(pingTime.Add(visibilityTimeout)),
+                        "pingedTaskIDs": taskIDs,
+                })
+        )
+
+        _, err = tx.ExecContext(ctx, updatePingedTasksQuery, updatePingedTasksArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)
+        }</span>
+
+        <span class="cov8" title="1">var (
+                pingedMySQLTasks                              []*mySQLTask
+                selectPingedTasksQuery, selectPingedTasksArgs = d.getQueryWithTableName(selectPingedTasksSQLTemplate, map[string]any{
+                        "pingedTaskIDs": taskIDs,
+                })
+        )
+
+        err = tx.SelectContext(ctx, &amp;pingedMySQLTasks, selectPingedTasksQuery, selectPingedTasksArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">err = tx.Commit()
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToCommitTx, err)
+        }</span>
+
+        <span class="cov8" title="1">return mySQLTasksToTasks(pingedMySQLTasks), nil</span>
+}
+
+// PollTasks polls for available tasks matching supplied the parameters
+// and sets their invisibility the supplied timeout parameter to the future.
+func (d *Repository) PollTasks(ctx context.Context, types, queues []string, visibilityTimeout time.Duration, ordering tasq.Ordering, pollLimit int) ([]*tasq.Task, error) <span class="cov8" title="1">{
+        if pollLimit == 0 </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, nil
+        }</span>
+
+        <span class="cov8" title="1">const (
+                selectPolledTasksSQLTemplate = `SELECT 
+                                id 
+                        FROM 
+                                {{.tableName}}
+                        WHERE
+                                type IN (:pollTypes) AND
+                                queue IN (:pollQueues) AND 
+                                status IN (:pollStatuses) AND 
+                                visible_at &lt;= :pollTime
+                        ORDER BY
+                                :pollOrdering
+                        LIMIT :pollLimit
+                        FOR UPDATE SKIP LOCKED;`
+                updatePolledTasksSQLTemplate = `UPDATE 
+                                {{.tableName}} 
+                        SET
+                                status = :status,
+                                receive_count = receive_count + 1,
+                                visible_at = :visibleAt
+                        WHERE
+                                id IN (:polledTaskIDs);`
+                selectUpdatedPolledTasksSQLTemplate = `SELECT 
+                                * 
+                        FROM 
+                                {{.tableName}}
+                        WHERE
+                                id IN (:polledTaskIDs);`
+        )
+
+        tx, err := d.db.Beginx()
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToBeginTx, err)
+        }</span>
+
+        <span class="cov8" title="1">defer rollback(tx)
+
+        var (
+                polledTaskIDs                                 []TaskID
+                pollTime                                      = time.Now()
+                selectPolledTasksQuery, selectPolledTasksArgs = d.getQueryWithTableName(selectPolledTasksSQLTemplate, map[string]any{
+                        "pollTypes":    types,
+                        "pollQueues":   queues,
+                        "pollStatuses": tasq.GetTaskStatuses(tasq.OpenTasks),
+                        "pollTime":     timeToString(pollTime),
+                        "pollOrdering": getOrderingDirectives(ordering),
+                        "pollLimit":    pollLimit,
+                })
+        )
+
+        err = tx.SelectContext(ctx, &amp;polledTaskIDs, selectPolledTasksQuery, selectPolledTasksArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">if len(polledTaskIDs) == 0 </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, nil
+        }</span>
+
+        <span class="cov8" title="1">updatePolledTasksQuery, updatePolledTasksArgs := d.getQueryWithTableName(updatePolledTasksSQLTemplate, map[string]any{
+                "status":        tasq.StatusEnqueued,
+                "visibleAt":     timeToString(pollTime.Add(visibilityTimeout)),
+                "polledTaskIDs": polledTaskIDs,
+        })
+
+        _, err = tx.ExecContext(ctx, updatePolledTasksQuery, updatePolledTasksArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)
+        }</span>
+
+        <span class="cov8" title="1">var (
+                polledMySQLTasks                                []*mySQLTask
+                selectUpdatedTasksQuery, selectUpdatedTasksArgs = d.getQueryWithTableName(selectUpdatedPolledTasksSQLTemplate, map[string]any{
+                        "polledTaskIDs": polledTaskIDs,
+                })
+        )
+
+        err = tx.SelectContext(ctx, &amp;polledMySQLTasks, selectUpdatedTasksQuery, selectUpdatedTasksArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">err = tx.Commit()
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToCommitTx, err)
+        }</span>
+
+        <span class="cov8" title="1">return mySQLTasksToTasks(polledMySQLTasks), nil</span>
+}
+
+// CleanTasks removes finished tasks from the queue
+// if their creation date is past the supplied duration.
+func (d *Repository) CleanTasks(ctx context.Context, cleanAge time.Duration) (int64, error) <span class="cov8" title="1">{
+        const cleanTasksSQLTemplate = `DELETE FROM
+                        {{.tableName}}
+                WHERE
+                        status IN (:statuses) AND
+                        created_at &lt;= :cleanAt;`
+
+        var (
+                cleanTime                       = time.Now()
+                cleanTasksQuery, cleanTasksArgs = d.getQueryWithTableName(cleanTasksSQLTemplate, map[string]any{
+                        "statuses": tasq.GetTaskStatuses(tasq.FinishedTasks),
+                        "cleanAt":  timeToString(cleanTime.Add(-cleanAge)),
+                })
+        )
+
+        result, err := d.db.ExecContext(ctx, cleanTasksQuery, cleanTasksArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("%w: %w", errFailedToExecuteDelete, err)
+        }</span>
+
+        <span class="cov8" title="1">rowsAffected, err := result.RowsAffected()
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("%w: %w", errFailedGetRowsAffected, err)
+        }</span>
+
+        <span class="cov8" title="1">return rowsAffected, nil</span>
+}
+
+// RegisterStart marks a task as started with the 'in progress' status
+// and records the time of start.
+func (d *Repository) RegisterStart(ctx context.Context, task *tasq.Task) (*tasq.Task, error) <span class="cov8" title="1">{
+        const (
+                updateTaskSQLTemplate = `UPDATE 
+                                {{.tableName}} 
+                        SET
+                                status = :status,
+                                started_at = :startTime
+                        WHERE
+                                id = :taskID;`
+                selectUpdatedTaskSQLTemplate = `SELECT * 
+                        FROM 
+                                {{.tableName}}
+                        WHERE
+                                id = :taskID;`
+        )
+
+        tx, err := d.db.Beginx()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToBeginTx, err)
+        }</span>
+
+        <span class="cov8" title="1">defer rollback(tx)
+
+        var (
+                mySQLTask                       = newFromTask(task)
+                startTime                       = time.Now()
+                updateTaskQuery, updateTaskArgs = d.getQueryWithTableName(updateTaskSQLTemplate, map[string]any{
+                        "status":    tasq.StatusInProgress,
+                        "startTime": timeToString(startTime),
+                        "taskID":    mySQLTask.ID,
+                })
+        )
+
+        _, err = tx.ExecContext(ctx, updateTaskQuery, updateTaskArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)
+        }</span>
+
+        <span class="cov8" title="1">selectUpdatedTaskQuery, selectUpdatedTaskArgs := d.getQueryWithTableName(selectUpdatedTaskSQLTemplate, map[string]any{
+                "taskID": mySQLTask.ID,
+        })
+
+        err = tx.QueryRowxContext(ctx, selectUpdatedTaskQuery, selectUpdatedTaskArgs...).
+                StructScan(mySQLTask)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">err = tx.Commit()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToCommitTx, err)
+        }</span>
+
+        <span class="cov8" title="1">return mySQLTask.toTask(), nil</span>
+}
+
+// RegisterError records an error message on the task as last error.
+func (d *Repository) RegisterError(ctx context.Context, task *tasq.Task, errTask error) (*tasq.Task, error) <span class="cov8" title="1">{
+        const (
+                updateTaskSQLTemplate = `UPDATE 
+                                {{.tableName}} 
+                        SET
+                                last_error = :errorMessage
+                        WHERE
+                                id = :taskID;`
+                selectUpdatedTaskSQLTemplate = `SELECT * 
+                        FROM 
+                                {{.tableName}}
+                        WHERE
+                                id = :taskID;`
+        )
+
+        tx, err := d.db.Beginx()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToBeginTx, err)
+        }</span>
+
+        <span class="cov8" title="1">defer rollback(tx)
+
+        var (
+                mySQLTask                       = newFromTask(task)
+                updateTaskQuery, updateTaskArgs = d.getQueryWithTableName(updateTaskSQLTemplate, map[string]any{
+                        "errorMessage": errTask.Error(),
+                        "taskID":       mySQLTask.ID,
+                })
+        )
+
+        _, err = tx.ExecContext(ctx, updateTaskQuery, updateTaskArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)
+        }</span>
+
+        <span class="cov8" title="1">selectUpdatedTaskQuery, selectUpdatedTaskArgs := d.getQueryWithTableName(selectUpdatedTaskSQLTemplate, map[string]any{
+                "taskID": mySQLTask.ID,
+        })
+
+        err = tx.QueryRowxContext(ctx, selectUpdatedTaskQuery, selectUpdatedTaskArgs...).
+                StructScan(mySQLTask)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">err = tx.Commit()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToCommitTx, err)
+        }</span>
+
+        <span class="cov8" title="1">return mySQLTask.toTask(), nil</span>
+}
+
+// RegisterFinish marks a task as finished with the supplied status
+// and records the time of finish.
+func (d *Repository) RegisterFinish(ctx context.Context, task *tasq.Task, finishStatus tasq.TaskStatus) (*tasq.Task, error) <span class="cov8" title="1">{
+        const (
+                updateTaskSQLTemplate = `UPDATE 
+                                {{.tableName}} 
+                        SET
+                                status = :status,
+                                finished_at = :finishTime
+                        WHERE
+                                id = :taskID;`
+                selectUpdatedTaskSQLTemplate = `SELECT * 
+                        FROM 
+                                {{.tableName}}
+                        WHERE
+                                id = :taskID;`
+        )
+
+        tx, err := d.db.Beginx()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToBeginTx, err)
+        }</span>
+
+        <span class="cov8" title="1">defer rollback(tx)
+
+        var (
+                mySQLTask                         = newFromTask(task)
+                finishTime                        = time.Now()
+                updateTasksQuery, updateTasksArgs = d.getQueryWithTableName(updateTaskSQLTemplate, map[string]any{
+                        "status":     finishStatus,
+                        "finishTime": timeToString(finishTime),
+                        "taskID":     mySQLTask.ID,
+                })
+        )
+
+        _, err = tx.ExecContext(ctx, updateTasksQuery, updateTasksArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)
+        }</span>
+
+        <span class="cov8" title="1">selectUpdatedTasksQuery, selectUpdatedTasksArgs := d.getQueryWithTableName(selectUpdatedTaskSQLTemplate, map[string]any{
+                "taskID": mySQLTask.ID,
+        })
+
+        err = tx.QueryRowxContext(ctx, selectUpdatedTasksQuery, selectUpdatedTasksArgs...).
+                StructScan(mySQLTask)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">err = tx.Commit()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToCommitTx, err)
+        }</span>
+
+        <span class="cov8" title="1">return mySQLTask.toTask(), nil</span>
+}
+
+// SubmitTask adds the supplied task to the queue.
+//
+// If the task has a dedup key and an open task (NEW, ENQUEUED or IN_PROGRESS) with the
+// same type and key already exists, nothing is inserted and the existing task is returned
+// together with an error wrapping tasq.ErrDuplicateTask. Tasks without a dedup key are
+// inserted unconditionally.
+func (d *Repository) SubmitTask(ctx context.Context, task *tasq.Task) (*tasq.Task, error) <span class="cov8" title="1">{
+        if task.DedupKey == nil </span><span class="cov8" title="1">{
+                return d.insertTask(ctx, task)
+        }</span>
+
+        // The conflicting task may finish between a rejected insert and the select
+        // that looks for it, in which case the insert is attempted once more.
+        <span class="cov8" title="1">const maxAttempts = 2
+
+        for range maxAttempts </span><span class="cov8" title="1">{
+                insertedTask, err := d.insertTask(ctx, task)
+                if err == nil </span><span class="cov8" title="1">{
+                        return insertedTask, nil
+                }</span>
+
+                <span class="cov8" title="1">if !isDedupViolation(err, d.dedupIndexName()) </span><span class="cov8" title="1">{
+                        return nil, err
+                }</span>
+
+                <span class="cov8" title="1">existingTask, err := d.selectOpenTaskByDedupKey(ctx, task.Type, *task.DedupKey)
+                if err != nil </span><span class="cov8" title="1">{
+                        return nil, err
+                }</span>
+
+                <span class="cov8" title="1">if existingTask != nil </span><span class="cov8" title="1">{
+                        return existingTask, fmt.Errorf("%w: type %q, dedup key %q", tasq.ErrDuplicateTask, task.Type, *task.DedupKey)
+                }</span>
+        }
+
+        <span class="cov8" title="1">return nil, errDedupSubmitExhausted</span>
+}
+
+func (d *Repository) insertTask(ctx context.Context, task *tasq.Task) (*tasq.Task, error) <span class="cov8" title="1">{
+        const (
+                insertTaskSQLTemplate = `INSERT INTO 
+                                {{.tableName}} 
+                                (id, type, args, queue, priority, status, max_receives, created_at, visible_at, dedup_key) 
+                        VALUES
+                                (:id, :type, :args, :queue, :priority, :status, :maxReceives, :createdAt, :visibleAt, :dedupKey);`
+                selectInsertedTaskSQLTemplate = `SELECT * 
+                        FROM 
+                                {{.tableName}}
+                        WHERE
+                                id = :taskID;`
+        )
+
+        tx, err := d.db.Beginx()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToBeginTx, err)
+        }</span>
+
+        <span class="cov8" title="1">defer rollback(tx)
+
+        var (
+                mySQLTask                       = newFromTask(task)
+                insertTaskQuery, insertTaskArgs = d.getQueryWithTableName(insertTaskSQLTemplate, map[string]any{
+                        "id":          mySQLTask.ID,
+                        "type":        mySQLTask.Type,
+                        "args":        mySQLTask.Args,
+                        "queue":       mySQLTask.Queue,
+                        "priority":    mySQLTask.Priority,
+                        "status":      mySQLTask.Status,
+                        "maxReceives": mySQLTask.MaxReceives,
+                        "createdAt":   mySQLTask.CreatedAt,
+                        "visibleAt":   mySQLTask.VisibleAt,
+                        "dedupKey":    mySQLTask.DedupKey,
+                })
+        )
+
+        _, err = tx.ExecContext(ctx, insertTaskQuery, insertTaskArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteInsert, err)
+        }</span>
+
+        <span class="cov8" title="1">selectInsertedTaskQuery, selectInsertedTaskArgs := d.getQueryWithTableName(selectInsertedTaskSQLTemplate, map[string]any{
+                "taskID": mySQLTask.ID,
+        })
+
+        err = tx.QueryRowxContext(ctx, selectInsertedTaskQuery, selectInsertedTaskArgs...).
+                StructScan(mySQLTask)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">err = tx.Commit()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToCommitTx, err)
+        }</span>
+
+        <span class="cov8" title="1">return mySQLTask.toTask(), nil</span>
+}
+
+// selectOpenTaskByDedupKey returns the open task holding the supplied type and dedup key,
+// or nil without an error if there is none.
+func (d *Repository) selectOpenTaskByDedupKey(ctx context.Context, taskType, dedupKey string) (*tasq.Task, error) <span class="cov8" title="1">{
+        const sqlTemplate = `SELECT * 
+                FROM 
+                        {{.tableName}}
+                WHERE
+                        type = :type AND
+                        dedup_key = :dedupKey AND
+                        status IN (:statuses)
+                LIMIT 1;`
+
+        query, args := d.getQueryWithTableName(sqlTemplate, map[string]any{
+                "type":     taskType,
+                "dedupKey": dedupKey,
+                "statuses": tasq.GetTaskStatuses(tasq.OpenTasks),
+        })
+
+        existingTask := new(mySQLTask)
+
+        err := d.db.QueryRowxContext(ctx, query, args...).StructScan(existingTask)
+        if errors.Is(err, sql.ErrNoRows) </span><span class="cov8" title="1">{
+                return nil, nil //nolint:nilnil // no open task found, signalled to the caller by the nil task
+        }</span>
+
+        <span class="cov8" title="1">if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">return existingTask.toTask(), nil</span>
+}
+
+// isDedupViolation reports whether err is a unique violation on the named dedup index.
+func isDedupViolation(err error, indexName string) bool <span class="cov8" title="1">{
+        var mysqlErr *mysqldriver.MySQLError
+
+        return errors.As(err, &amp;mysqlErr) &amp;&amp;
+                mysqlErr.Number == mysqlDuplicateEntry &amp;&amp;
+                strings.Contains(mysqlErr.Message, indexName)
+}</span>
+
+// DeleteTask removes the supplied task from the queue.
+func (d *Repository) DeleteTask(ctx context.Context, task *tasq.Task, safeDelete bool) error <span class="cov8" title="1">{
+        var (
+                mySQLTask  = newFromTask(task)
+                conditions = []string{
+                        `id = :taskID`,
+                }
+                parameters = map[string]any{
+                        "taskID": mySQLTask.ID,
+                }
+        )
+
+        if safeDelete </span><span class="cov8" title="1">{
+                d.applySafeDeleteConditions(&amp;conditions, &amp;parameters)
+        }</span>
+
+        <span class="cov8" title="1">deleteTaskSQLTemplate := `DELETE FROM {{.tableName}} WHERE ` + strings.Join(conditions, ` AND `) + `;`
+
+        deleteTaskQuery, deleteTaskArgs := d.getQueryWithTableName(deleteTaskSQLTemplate, parameters)
+
+        _, err := d.db.ExecContext(ctx, deleteTaskQuery, deleteTaskArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", errFailedToExecuteDelete, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// RequeueTask marks a task as new, so it can be picked up again.
+func (d *Repository) RequeueTask(ctx context.Context, task *tasq.Task) (*tasq.Task, error) <span class="cov8" title="1">{
+        const (
+                updateTaskSQLTemplate = `UPDATE 
+                                {{.tableName}} 
+                        SET
+                                status = :status
+                        WHERE
+                                id = :taskID;`
+                selectUpdatedTaskSQLTemplate = `SELECT * 
+                        FROM 
+                                {{.tableName}}
+                        WHERE
+                                id = :taskID;`
+        )
+
+        tx, err := d.db.Beginx()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToBeginTx, err)
+        }</span>
+
+        <span class="cov8" title="1">defer rollback(tx)
+
+        var (
+                mySQLTask                       = newFromTask(task)
+                updateTaskQuery, updateTaskArgs = d.getQueryWithTableName(updateTaskSQLTemplate, map[string]any{
+                        "status": tasq.StatusNew,
+                        "taskID": mySQLTask.ID,
+                })
+        )
+
+        _, err = tx.ExecContext(ctx, updateTaskQuery, updateTaskArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                if isDedupViolation(err, d.dedupIndexName()) </span><span class="cov8" title="1">{
+                        return nil, fmt.Errorf("%w: %w: %w", errFailedToExecuteUpdate, tasq.ErrDuplicateTask, err)
+                }</span>
+
+                <span class="cov8" title="1">return nil, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)</span>
+        }
+
+        <span class="cov8" title="1">selectUpdatedTaskQuery, selectUpdatedTaskArgs := d.getQueryWithTableName(selectUpdatedTaskSQLTemplate, map[string]any{
+                "taskID": mySQLTask.ID,
+        })
+
+        err = tx.QueryRowxContext(ctx, selectUpdatedTaskQuery, selectUpdatedTaskArgs...).
+                StructScan(mySQLTask)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">err = tx.Commit()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToCommitTx, err)
+        }</span>
+
+        <span class="cov8" title="1">return mySQLTask.toTask(), err</span>
+}
+
+// CountTasks returns the number of tasks in the queue based on the supplied filters.
+func (d *Repository) CountTasks(ctx context.Context, taskStatuses []tasq.TaskStatus, taskTypes, queues []string) (int64, error) <span class="cov8" title="1">{
+        var (
+                count                                     int64
+                selectTaskCountQuery, selectTaskCountArgs = d.getQueryWithTableName(
+                        d.buildCountSQLTemplate(taskStatuses, taskTypes, queues),
+                )
+        )
+
+        err := d.db.GetContext(ctx, &amp;count, selectTaskCountQuery, selectTaskCountArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">return count, nil</span>
+}
+
+// ScanTasks returns a list of tasks in the queue based on the supplied filters.
+func (d *Repository) ScanTasks(ctx context.Context, taskStatuses []tasq.TaskStatus, taskTypes, queues []string, ordering tasq.Ordering, scanLimit int) ([]*tasq.Task, error) <span class="cov8" title="1">{
+        var (
+                scannedTasks                                    []*mySQLTask
+                selectScannedTasksQuery, selectScannedTasksArgs = d.getQueryWithTableName(
+                        d.buildScanSQLTemplate(taskStatuses, taskTypes, queues, ordering, scanLimit),
+                )
+        )
+
+        err := d.db.SelectContext(ctx, &amp;scannedTasks, selectScannedTasksQuery, selectScannedTasksArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">return mySQLTasksToTasks(scannedTasks), nil</span>
+}
+
+// PurgeTasks removes all tasks from the queue based on the supplied filters.
+func (d *Repository) PurgeTasks(ctx context.Context, taskStatuses []tasq.TaskStatus, taskTypes, queues []string, safeDelete bool) (int64, error) <span class="cov8" title="1">{
+        selectPurgedTasksQuery, selectPurgedTasksArgs := d.getQueryWithTableName(
+                d.buildPurgeSQLTemplate(taskStatuses, taskTypes, queues, safeDelete),
+        )
+
+        result, err := d.db.ExecContext(ctx, selectPurgedTasksQuery, selectPurgedTasksArgs...)
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("%w: %w", errFailedToExecuteDelete, err)
+        }</span>
+
+        <span class="cov8" title="1">rowsAffected, err := result.RowsAffected()
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("%w: %w", errFailedGetRowsAffected, err)
+        }</span>
+
+        <span class="cov8" title="1">return rowsAffected, nil</span>
+}
+
+func (d *Repository) buildCountSQLTemplate(taskStatuses []tasq.TaskStatus, taskTypes, queues []string) (string, map[string]any) <span class="cov8" title="1">{
+        var (
+                conditions, parameters = d.buildFilterConditions(taskStatuses, taskTypes, queues)
+                sqlTemplate            = `SELECT COUNT(*) FROM {{.tableName}}`
+        )
+
+        if len(conditions) &gt; 0 </span><span class="cov8" title="1">{
+                sqlTemplate += ` WHERE ` + strings.Join(conditions, " AND ")
+        }</span>
+
+        <span class="cov8" title="1">return sqlTemplate + `;`, parameters</span>
+}
+
+func (d *Repository) buildScanSQLTemplate(taskStatuses []tasq.TaskStatus, taskTypes, queues []string, ordering tasq.Ordering, scanLimit int) (string, map[string]any) <span class="cov8" title="1">{
+        var (
+                conditions, parameters = d.buildFilterConditions(taskStatuses, taskTypes, queues)
+                sqlTemplate            = `SELECT * FROM {{.tableName}}`
+        )
+
+        if len(conditions) &gt; 0 </span><span class="cov8" title="1">{
+                sqlTemplate += ` WHERE ` + strings.Join(conditions, " AND ")
+        }</span>
+
+        <span class="cov8" title="1">sqlTemplate += ` ORDER BY :scanOrdering LIMIT :limit;`
+
+        parameters["scanOrdering"] = pq.Array(getOrderingDirectives(ordering))
+        parameters["limit"] = scanLimit
+
+        return sqlTemplate + `;`, parameters</span>
+}
+
+func (d *Repository) buildPurgeSQLTemplate(taskStatuses []tasq.TaskStatus, taskTypes, queues []string, safeDelete bool) (string, map[string]any) <span class="cov8" title="1">{
+        var (
+                conditions, parameters = d.buildFilterConditions(taskStatuses, taskTypes, queues)
+                sqlTemplate            = `DELETE FROM {{.tableName}}`
+        )
+
+        if safeDelete </span><span class="cov8" title="1">{
+                d.applySafeDeleteConditions(&amp;conditions, &amp;parameters)
+        }</span>
+
+        <span class="cov8" title="1">if len(conditions) &gt; 0 </span><span class="cov8" title="1">{
+                sqlTemplate += ` WHERE ` + strings.Join(conditions, " AND ")
+        }</span>
+
+        <span class="cov8" title="1">return sqlTemplate + `;`, parameters</span>
+}
+
+func (d *Repository) applySafeDeleteConditions(conditions *[]string, parameters *map[string]any) <span class="cov8" title="1">{
+        *conditions = append(*conditions, `(
+                        (
+                                visible_at &lt;= :visibleAt
+                        ) OR (
+                                status IN (:statuses) AND 
+                                visible_at &gt; :visibleAt
+                        )
+                )`)
+        (*parameters)["statuses"] = []tasq.TaskStatus{tasq.StatusNew}
+        (*parameters)["visibleAt"] = time.Now()
+}</span>
+
+func (d *Repository) buildFilterConditions(taskStatuses []tasq.TaskStatus, taskTypes, queues []string) ([]string, map[string]any) <span class="cov8" title="1">{
+        var (
+                conditions []string
+                parameters = make(map[string]any)
+        )
+
+        if len(taskStatuses) &gt; 0 </span><span class="cov8" title="1">{
+                conditions = append(conditions, `status IN (:filterStatuses)`)
+                parameters["filterStatuses"] = taskStatuses
+        }</span>
+
+        <span class="cov8" title="1">if len(taskTypes) &gt; 0 </span><span class="cov8" title="1">{
+                conditions = append(conditions, `type IN (:filterTypes)`)
+                parameters["filterTypes"] = taskTypes
+        }</span>
+
+        <span class="cov8" title="1">if len(queues) &gt; 0 </span><span class="cov8" title="1">{
+                conditions = append(conditions, `queue IN (:filterQueues)`)
+                parameters["filterQueues"] = queues
+        }</span>
+
+        <span class="cov8" title="1">return conditions, parameters</span>
+}
+
+func (d *Repository) getQueryWithTableName(sqlTemplate string, args ...any) (string, []any) <span class="cov8" title="1">{
+        query := interpolateSQL(sqlTemplate, map[string]any{
+                "tableName": d.tableNameWithSchema(),
+        })
+
+        query, args, err := sqlx.Named(query, args)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">query, args, err = sqlx.In(query, args...)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">return d.db.Rebind(query), args</span>
+}
+
+func (d *Repository) tableNameWithSchema() string <span class="cov8" title="1">{
+        if d.schemaName != nil &amp;&amp; *d.schemaName != "" </span><span class="cov8" title="1">{
+                return fmt.Sprintf("%s.%s", *d.schemaName, d.tableName)
+        }</span>
+
+        <span class="cov8" title="1">return d.tableName</span>
+}
+
+func (d *Repository) migrateSchema(ctx context.Context) error <span class="cov8" title="1">{
+        if d.schemaName == nil || *d.schemaName == "" </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+
+        <span class="cov8" title="1">const sqlSchemaTemplate = `CREATE SCHEMA IF NOT EXISTS {{.schemaName}};`
+
+        query := interpolateSQL(sqlSchemaTemplate, map[string]any{
+                "schemaName": *d.schemaName,
+        })
+
+        _, err := d.db.ExecContext(ctx, query)
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", errFailedToExecuteCreateTable, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func (d *Repository) migrateTable(ctx context.Context) error <span class="cov8" title="1">{
+        const sqlTemplate = `CREATE TABLE IF NOT EXISTS {{.tableName}} (
+            id binary(16) NOT NULL,
+            type text NOT NULL,
+            dedup_key varchar(255),
+            args longblob NOT NULL,
+            queue text NOT NULL,
+            priority smallint NOT NULL,
+            status enum({{.enumValues}}) NOT NULL,
+            receive_count int NOT NULL DEFAULT '0',
+            max_receives int NOT NULL DEFAULT '0',
+            last_error text,
+            created_at datetime(6) NOT NULL DEFAULT '0001-01-01 00:00:00.000000',
+            started_at datetime(6),
+            finished_at datetime(6),
+            visible_at datetime(6) NOT NULL DEFAULT '0001-01-01 00:00:00.000000',
+            open_dedup_hash char(64) GENERATED ALWAYS AS (
+                CASE WHEN dedup_key IS NOT NULL AND status IN ({{.openStatuses}})
+                THEN SHA2(CONCAT_WS(CHAR(0), type, dedup_key), 256) END
+            ) VIRTUAL,
+            PRIMARY KEY (id),
+            UNIQUE KEY {{.dedupIndexName}} (open_dedup_hash)
+                );`
+
+        query := interpolateSQL(sqlTemplate, map[string]any{
+                "tableName":      d.tableNameWithSchema(),
+                "enumValues":     sliceToMySQLValueList(tasq.GetTaskStatuses(tasq.AllTasks)),
+                "openStatuses":   sliceToSingleQuotedList(tasq.GetTaskStatuses(tasq.OpenTasks)),
+                "dedupIndexName": d.dedupIndexName(),
+        })
+
+        _, err := d.db.ExecContext(ctx, query)
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", errFailedToExecuteCreateTable, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// dedupIndexName is the unique index over the generated open_dedup_hash column. Tables created
+// by versions before v1.2.0 must be altered by hand to have it (see UPGRADING.md).
+func (d *Repository) dedupIndexName() string <span class="cov8" title="1">{
+        return d.tableName + "_open_dedup_idx"
+}</span>
+
+func sliceToSingleQuotedList[T any](slice []T) string <span class="cov8" title="1">{
+        stringSlice := make([]string, 0, len(slice))
+
+        for _, s := range slice </span><span class="cov8" title="1">{
+                stringSlice = append(stringSlice, fmt.Sprint(s))
+        }</span>
+
+        <span class="cov8" title="1">return fmt.Sprintf(`'%s'`, strings.Join(stringSlice, `', '`))</span>
+}
+
+func getOrderingDirectives(ordering tasq.Ordering) []string <span class="cov8" title="1">{
+        var (
+                OrderingCreatedAtFirst = []string{"created_at ASC", "priority DESC"}
+                OrderingPriorityFirst  = []string{"priority DESC", "created_at ASC"}
+        )
+
+        if orderingDirectives, ok := map[tasq.Ordering][]string{
+                tasq.OrderingCreatedAtFirst: OrderingCreatedAtFirst,
+                tasq.OrderingPriorityFirst:  OrderingPriorityFirst,
+        }[ordering]; ok </span><span class="cov8" title="1">{
+                return orderingDirectives
+        }</span>
+
+        <span class="cov8" title="1">return OrderingCreatedAtFirst</span>
+}
+
+func rollback(tx *sqlx.Tx) <span class="cov8" title="1">{
+        if err := tx.Rollback(); err != nil &amp;&amp; !errors.Is(err, sql.ErrTxDone) </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+}
+
+func sliceToMySQLValueList[T any](slice []T) string <span class="cov8" title="1">{
+        stringSlice := make([]string, 0, len(slice))
+
+        for _, s := range slice </span><span class="cov8" title="1">{
+                stringSlice = append(stringSlice, fmt.Sprint(s))
+        }</span>
+
+        <span class="cov8" title="1">return fmt.Sprintf(`"%s"`, strings.Join(stringSlice, `", "`))</span>
+}
+
+func interpolateSQL(sql string, params map[string]any) string <span class="cov8" title="1">{
+        template, err := template.New("sql").Parse(sql)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">var outputBuffer bytes.Buffer
+
+        err = template.Execute(&amp;outputBuffer, params)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">return outputBuffer.String()</span>
+}
+</pre>
+		
+		<pre class="file" id="file6" style="display: none">package mysql
+
+import (
+        "database/sql"
+        "database/sql/driver"
+        "errors"
+        "fmt"
+        "time"
+
+        "github.com/google/uuid"
+        "github.com/greencoda/tasq"
+)
+
+const (
+        idLength   = 16
+        timeFormat = "2006-01-02 15:04:05.999999"
+)
+
+var (
+        errIncorrectLength = errors.New("Scan: MySQLTaskID is of incorrect length")
+        errUnableToScan    = errors.New("Scan: unable to scan type into MySQLTaskID")
+)
+
+// TaskID represents the types used to manage conversion of UUID
+// to MySQL's binary(16) format.
+type TaskID [idLength]byte
+
+// Scan implements sql.Scanner so TaskIDs can be read from MySQL transparently.
+func (i *TaskID) Scan(src any) error <span class="cov8" title="1">{
+        switch src := src.(type) </span>{
+        case nil:<span class="cov8" title="1">
+                return nil</span>
+        case []byte:<span class="cov8" title="1">
+                if len(src) == 0 </span><span class="cov8" title="1">{
+                        return nil
+                }</span>
+
+                <span class="cov8" title="1">if len(src) != idLength </span><span class="cov8" title="1">{
+                        return fmt.Errorf("%w: %v", errIncorrectLength, len(src))
+                }</span>
+
+                <span class="cov8" title="1">copy((*i)[:], src)</span>
+        default:<span class="cov8" title="1">
+                return fmt.Errorf("%w: %T", errUnableToScan, src)</span>
+        }
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// Value implements sql.Valuer so that TaskIDs can be written to MySQL
+// transparently.
+func (i TaskID) Value() (driver.Value, error) <span class="cov8" title="1">{
+        return i[:], nil
+}</span>
+
+type mySQLTask struct {
+        ID           TaskID          `db:"id"`
+        Type         string          `db:"type"`
+        Args         []byte          `db:"args"`
+        Queue        string          `db:"queue"`
+        Priority     int16           `db:"priority"`
+        Status       tasq.TaskStatus `db:"status"`
+        ReceiveCount int32           `db:"receive_count"`
+        MaxReceives  int32           `db:"max_receives"`
+        LastError    sql.NullString  `db:"last_error"`
+        CreatedAt    string          `db:"created_at"`
+        StartedAt    sql.NullString  `db:"started_at"`
+        FinishedAt   sql.NullString  `db:"finished_at"`
+        VisibleAt    string          `db:"visible_at"`
+        DedupKey     sql.NullString  `db:"dedup_key"`
+        // OpenDedupHash is a generated column backing the unique index; it is only read, never written.
+        OpenDedupHash sql.NullString `db:"open_dedup_hash"`
+}
+
+func newFromTask(task *tasq.Task) *mySQLTask <span class="cov8" title="1">{
+        return &amp;mySQLTask{
+                ID:           TaskID(task.ID),
+                Type:         task.Type,
+                Args:         task.Args,
+                Queue:        task.Queue,
+                Priority:     task.Priority,
+                Status:       task.Status,
+                ReceiveCount: task.ReceiveCount,
+                MaxReceives:  task.MaxReceives,
+                LastError:    stringToSQLNullString(task.LastError),
+                CreatedAt:    timeToString(task.CreatedAt),
+                StartedAt:    timeToSQLNullString(task.StartedAt),
+                FinishedAt:   timeToSQLNullString(task.FinishedAt),
+                VisibleAt:    timeToString(task.VisibleAt),
+                DedupKey:     stringToSQLNullString(task.DedupKey),
+        }
+}</span>
+
+func (t *mySQLTask) toTask() *tasq.Task <span class="cov8" title="1">{
+        return &amp;tasq.Task{
+                ID:           uuid.UUID(t.ID),
+                Type:         t.Type,
+                Args:         t.Args,
+                Queue:        t.Queue,
+                Priority:     t.Priority,
+                Status:       t.Status,
+                ReceiveCount: t.ReceiveCount,
+                MaxReceives:  t.MaxReceives,
+                LastError:    parseNullableString(t.LastError),
+                CreatedAt:    parseTime(t.CreatedAt),
+                StartedAt:    parseNullableTime(t.StartedAt),
+                FinishedAt:   parseNullableTime(t.FinishedAt),
+                VisibleAt:    parseTime(t.VisibleAt),
+                DedupKey:     parseNullableString(t.DedupKey),
+        }
+}</span>
+
+func mySQLTasksToTasks(mySQLTasks []*mySQLTask) []*tasq.Task <span class="cov8" title="1">{
+        tasks := make([]*tasq.Task, len(mySQLTasks))
+
+        for i, mySQLTask := range mySQLTasks </span><span class="cov8" title="1">{
+                tasks[i] = mySQLTask.toTask()
+        }</span>
+
+        <span class="cov8" title="1">return tasks</span>
+}
+
+func stringToSQLNullString(input *string) sql.NullString <span class="cov8" title="1">{
+        if input == nil </span><span class="cov8" title="1">{
+                return sql.NullString{
+                        String: "",
+                        Valid:  false,
+                }
+        }</span>
+
+        <span class="cov8" title="1">return sql.NullString{
+                String: *input,
+                Valid:  true,
+        }</span>
+}
+
+func timeToString(input time.Time) string <span class="cov8" title="1">{
+        return input.Format(timeFormat)
+}</span>
+
+func timeToSQLNullString(input *time.Time) sql.NullString <span class="cov8" title="1">{
+        if input == nil </span><span class="cov8" title="1">{
+                return sql.NullString{
+                        String: "",
+                        Valid:  false,
+                }
+        }</span>
+
+        <span class="cov8" title="1">return sql.NullString{
+                String: input.Format(timeFormat),
+                Valid:  true,
+        }</span>
+}
+
+func parseNullableString(input sql.NullString) *string <span class="cov8" title="1">{
+        if !input.Valid </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+
+        <span class="cov8" title="1">return &amp;input.String</span>
+}
+
+func parseTime(input string) time.Time <span class="cov8" title="1">{
+        parsedTime, err := time.Parse(timeFormat, input)
+        if err != nil </span><span class="cov8" title="1">{
+                return time.Time{}
+        }</span>
+
+        <span class="cov8" title="1">return parsedTime</span>
+}
+
+func parseNullableTime(input sql.NullString) *time.Time <span class="cov8" title="1">{
+        if !input.Valid </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+
+        <span class="cov8" title="1">parsedTime := parseTime(input.String)
+
+        return &amp;parsedTime</span>
+}
+</pre>
+		
+		<pre class="file" id="file7" style="display: none">package mysql
+
+type Option func(*Repository) func(r *Repository) *Repository
+
+// WithSchemaName allows you to specify a schema name for the tasks table and task status type.
+func WithSchemaName(schemaName string) Option <span class="cov8" title="1">{
+        return func(r *Repository) func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                return func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                        r.schemaName = &amp;schemaName
+                        return r
+                }</span>
+        }
+}
+
+// WithTableName allows you to specify a prefix for the tasks table name.
+func WithTableName(tableName string) Option <span class="cov8" title="1">{
+        return func(r *Repository) func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                return func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                        r.tableName = tableName
+                        return r
+                }</span>
+        }
+}
+</pre>
+		
+		<pre class="file" id="file8" style="display: none">package postgres
+
+type Option func(*Repository) func(r *Repository) *Repository
+
+// WithSchemaName allows you to specify a schema name for the tasks table and task status type.
+func WithSchemaName(schemaName string) Option <span class="cov8" title="1">{
+        return func(r *Repository) func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                return func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                        r.schemaName = &amp;schemaName
+                        return r
+                }</span>
+        }
+}
+
+// WithTablePrefix allows you to specify a prefix for the tasks table name.
+func WithTableName(tableName string) Option <span class="cov8" title="1">{
+        return func(r *Repository) func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                return func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                        r.tableName = tableName
+                        return r
+                }</span>
+        }
+}
+
+// WithTypePrefix allows you to specify a prefix for the task status type name.
+func WithTypePrefix(prefix string) Option <span class="cov8" title="1">{
+        return func(r *Repository) func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                return func(r *Repository) *Repository </span><span class="cov8" title="1">{
+                        r.statusTypeName = statusTypeName(prefix)
+                        return r
+                }</span>
+        }
+}
+</pre>
+		
+		<pre class="file" id="file9" style="display: none">// Package postgres provides the implementation of a tasq repository in PostgreSQL
+package postgres
+
+import (
+        "bytes"
+        "context"
+        "database/sql"
+        "errors"
+        "fmt"
+        "strings"
+        "text/template"
+        "time"
+
+        "github.com/google/uuid"
+        "github.com/greencoda/tasq"
+        "github.com/jmoiron/sqlx"
+        "github.com/lib/pq"
+)
+
+const driverName = "postgres"
+
+// pgUniqueViolation is the PostgreSQL error code for unique_violation.
+const pgUniqueViolation = "23505"
+
+// migrationLockKey is the advisory lock key serializing concurrent migrations.
+const migrationLockKey = "tasq_migrate"
+
+const (
+        defaultTableName            = "tasks"
+        defaultStatusTypeNamePrefix = "tasq"
+)
+
+var (
+        errUnexpectedDataSourceType   = errors.New("unexpected dataSource type")
+        errFailedToExecuteUpdate      = errors.New("failed to execute update query")
+        errFailedToExecuteDelete      = errors.New("failed to execute delete query")
+        errFailedToExecuteInsert      = errors.New("failed to execute insert query")
+        errFailedToExecuteCreateTable = errors.New("failed to execute create table query")
+        errFailedToExecuteCreateType  = errors.New("failed to execute create type query")
+        errFailedToExecuteCreateIndex = errors.New("failed to execute create index query")
+        errFailedToExecuteSelect      = errors.New("failed to execute select query")
+        errFailedToAcquireLock        = errors.New("failed to acquire migration lock")
+        errDedupSubmitExhausted       = errors.New("failed to submit task with dedup key: conflicting task kept disappearing")
+)
+
+// Repository implements the menthods necessary for tasq to work in PostgreSQL.
+type Repository struct {
+        db             *sqlx.DB
+        schemaName     *string
+        tableName      string
+        statusTypeName string
+}
+
+// NewRepository creates a new PostgreSQL Repository instance.
+func NewRepository(dataSource any, options ...Option) (*Repository, error) <span class="cov8" title="1">{
+        switch d := dataSource.(type) </span>{
+        case string:<span class="cov8" title="1">
+                return newRepositoryFromDSN(d, options)</span>
+        case *sql.DB:<span class="cov8" title="1">
+                return newRepositoryFromDB(d, options)</span>
+        }
+
+        <span class="cov8" title="1">return nil, fmt.Errorf("%w: %T", errUnexpectedDataSourceType, dataSource)</span>
+}
+
+func newRepositoryFromDSN(dsn string, options []Option) (*Repository, error) <span class="cov8" title="1">{
+        dbx, _ := sqlx.Open(driverName, dsn)
+
+        repository := &amp;Repository{
+                db:             dbx,
+                tableName:      defaultTableName,
+                statusTypeName: statusTypeName(defaultStatusTypeNamePrefix),
+        }
+
+        for _, option := range options </span><span class="cov8" title="1">{
+                repository = option(repository)(repository)
+        }</span>
+
+        <span class="cov8" title="1">return repository, nil</span>
+}
+
+func newRepositoryFromDB(db *sql.DB, options []Option) (*Repository, error) <span class="cov8" title="1">{
+        dbx := sqlx.NewDb(db, driverName)
+
+        repository := &amp;Repository{
+                db:             dbx,
+                statusTypeName: statusTypeName(defaultStatusTypeNamePrefix),
+                tableName:      defaultTableName,
+        }
+
+        for _, option := range options </span><span class="cov8" title="1">{
+                repository = option(repository)(repository)
+        }</span>
+
+        <span class="cov8" title="1">return repository, nil</span>
+}
+
+// Migrate prepares the database with the task status type
+// and by adding the tasks table.
+func (d *Repository) Migrate(ctx context.Context) (err error) <span class="cov8" title="1">{
+        tx, err := d.db.BeginTxx(ctx, nil)
+        if err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+        <span class="cov8" title="1">defer func() </span><span class="cov8" title="1">{
+                if err == nil </span><span class="cov8" title="1">{
+                        return
+                }</span>
+
+                <span class="cov8" title="1">if rbErr := tx.Rollback(); rbErr != nil </span><span class="cov8" title="1">{
+                        err = fmt.Errorf("tx error: %v, rollback error: %v", err, rbErr)
+                }</span>
+        }()
+
+        <span class="cov8" title="1">if err = d.lockMigration(ctx, tx); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+        <span class="cov8" title="1">if err = d.migrateStatus(ctx, tx); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+        <span class="cov8" title="1">if err = d.migrateSchema(ctx, tx); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+        <span class="cov8" title="1">if err = d.migrateTable(ctx, tx); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+        <span class="cov8" title="1">if err = d.migrateDedupIndex(ctx, tx); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">if err = tx.Commit(); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// PingTasks pings a list of tasks by their ID
+// and extends their invisibility timestamp with the supplied timeout parameter.
+func (d *Repository) PingTasks(ctx context.Context, taskIDs []uuid.UUID, visibilityTimeout time.Duration) ([]*tasq.Task, error) <span class="cov8" title="1">{
+        if len(taskIDs) == 0 </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, nil
+        }</span>
+
+        <span class="cov8" title="1">var (
+                pingedTasks []*postgresTask
+                pingTime    = time.Now()
+                sqlTemplate = `UPDATE
+                                {{.tableName}}
+                        SET
+                                "visible_at" = :visibleAt
+                        WHERE
+                                "id" = ANY(:pingedTaskIDs)
+                        RETURNING id;`
+                stmt = d.prepareWithTableName(sqlTemplate)
+        )
+
+        defer d.closeStmt(stmt)
+
+        err := stmt.SelectContext(ctx, &amp;pingedTasks, map[string]any{
+                "visibleAt":     pingTime.Add(visibilityTimeout),
+                "pingedTaskIDs": pq.Array(taskIDs),
+        })
+        if err != nil &amp;&amp; !errors.Is(err, sql.ErrNoRows) </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("failed to update tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return postgresTasksToTasks(pingedTasks), nil</span>
+}
+
+// PollTasks polls for available tasks matching supplied the parameters
+// and sets their invisibility the supplied timeout parameter to the future.
+func (d *Repository) PollTasks(ctx context.Context, types, queues []string, visibilityTimeout time.Duration, ordering tasq.Ordering, pollLimit int) ([]*tasq.Task, error) <span class="cov8" title="1">{
+        if pollLimit == 0 </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, nil
+        }</span>
+
+        <span class="cov8" title="1">var (
+                polledTasks []*postgresTask
+                pollTime    = time.Now()
+                sqlTemplate = `UPDATE {{.tableName}} SET
+                                "status" = :status,
+                                "receive_count" = "receive_count" + 1,
+                                "visible_at" = :visibleAt
+                        WHERE
+                                "id" IN (
+                                        SELECT
+                                                "id" FROM {{.tableName}}
+                                        WHERE
+                                                "type" = ANY(:pollTypes) AND
+                                                "queue" = ANY(:pollQueues) AND 
+                                                "status" = ANY(:pollStatuses) AND 
+                                                "visible_at" &lt;= :pollTime
+                                        ORDER BY
+                                                :pollOrdering
+                                        LIMIT :pollLimit
+                                FOR UPDATE )
+                        RETURNING *;`
+                stmt = d.prepareWithTableName(sqlTemplate)
+        )
+
+        defer d.closeStmt(stmt)
+
+        err := stmt.SelectContext(ctx, &amp;polledTasks, map[string]any{
+                "status":       tasq.StatusEnqueued,
+                "visibleAt":    pollTime.Add(visibilityTimeout),
+                "pollTypes":    pq.Array(types),
+                "pollQueues":   pq.Array(queues),
+                "pollStatuses": pq.Array(tasq.GetTaskStatuses(tasq.OpenTasks)),
+                "pollTime":     pollTime,
+                "pollOrdering": pq.Array(getOrderingDirectives(ordering)),
+                "pollLimit":    pollLimit,
+        })
+        if err != nil &amp;&amp; !errors.Is(err, sql.ErrNoRows) </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("failed to update tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return postgresTasksToTasks(polledTasks), nil</span>
+}
+
+// CleanTasks removes finished tasks from the queue
+// if their creation date is past the supplied duration.
+func (d *Repository) CleanTasks(ctx context.Context, cleanAge time.Duration) (int64, error) <span class="cov8" title="1">{
+        var (
+                cleanTime   = time.Now()
+                sqlTemplate = `DELETE FROM {{.tableName}}
+                        WHERE
+                                "status" = ANY(:statuses) AND
+                                "created_at" &lt;= :cleanAt;`
+                stmt = d.prepareWithTableName(sqlTemplate)
+        )
+
+        defer d.closeStmt(stmt)
+
+        result, err := stmt.ExecContext(ctx, map[string]any{
+                "statuses": pq.Array(tasq.GetTaskStatuses(tasq.FinishedTasks)),
+                "cleanAt":  cleanTime.Add(-cleanAge),
+        })
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("failed to delete tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">rowsAffected, err := result.RowsAffected()
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("failed to get number of affected rows: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return rowsAffected, nil</span>
+}
+
+// RegisterStart marks a task as started with the 'in progress' status
+// and records the time of start.
+func (d *Repository) RegisterStart(ctx context.Context, task *tasq.Task) (*tasq.Task, error) <span class="cov8" title="1">{
+        var (
+                updatedTask = new(postgresTask)
+                startTime   = time.Now()
+                sqlTemplate = `UPDATE {{.tableName}} SET
+                                "status" = :status,
+                                "started_at" = :startTime
+                        WHERE
+                                "id" = :taskID
+                        RETURNING *;`
+                stmt = d.prepareWithTableName(sqlTemplate)
+        )
+
+        defer d.closeStmt(stmt)
+
+        err := stmt.
+                QueryRowContext(ctx, map[string]any{
+                        "status":    tasq.StatusInProgress,
+                        "startTime": startTime,
+                        "taskID":    task.ID,
+                }).
+                StructScan(updatedTask)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)
+        }</span>
+
+        <span class="cov8" title="1">return updatedTask.toTask(), nil</span>
+}
+
+// RegisterError records an error message on the task as last error.
+func (d *Repository) RegisterError(ctx context.Context, task *tasq.Task, errTask error) (*tasq.Task, error) <span class="cov8" title="1">{
+        var (
+                updatedTask = new(postgresTask)
+                sqlTemplate = `UPDATE {{.tableName}} SET
+                                "last_error" = :errorMessage
+                        WHERE
+                                "id" = :taskID
+                        RETURNING *;`
+                stmt = d.prepareWithTableName(sqlTemplate)
+        )
+
+        defer d.closeStmt(stmt)
+
+        err := stmt.
+                QueryRowContext(ctx, map[string]any{
+                        "errorMessage": errTask.Error(),
+                        "taskID":       task.ID,
+                }).
+                StructScan(updatedTask)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)
+        }</span>
+
+        <span class="cov8" title="1">return updatedTask.toTask(), nil</span>
+}
+
+// RegisterFinish marks a task as finished with the supplied status
+// and records the time of finish.
+func (d *Repository) RegisterFinish(ctx context.Context, task *tasq.Task, finishStatus tasq.TaskStatus) (*tasq.Task, error) <span class="cov8" title="1">{
+        var (
+                updatedTask = new(postgresTask)
+                finishTime  = time.Now()
+                sqlTemplate = `UPDATE {{.tableName}} SET
+                                "status" = :status,
+                                "finished_at" = :finishTime
+                        WHERE
+                                "id" = :taskID
+                        RETURNING *;`
+                stmt = d.prepareWithTableName(sqlTemplate)
+        )
+
+        defer d.closeStmt(stmt)
+
+        err := stmt.
+                QueryRowContext(ctx, map[string]any{
+                        "status":     finishStatus,
+                        "finishTime": finishTime,
+                        "taskID":     task.ID,
+                }).
+                StructScan(updatedTask)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)
+        }</span>
+
+        <span class="cov8" title="1">return updatedTask.toTask(), nil</span>
+}
+
+// SubmitTask adds the supplied task to the queue.
+//
+// If the task has a dedup key and an open task (NEW, ENQUEUED or IN_PROGRESS) with the
+// same type and key already exists, nothing is inserted and the existing task is returned
+// together with an error wrapping tasq.ErrDuplicateTask. Tasks without a dedup key are
+// inserted unconditionally.
+func (d *Repository) SubmitTask(ctx context.Context, task *tasq.Task) (*tasq.Task, error) <span class="cov8" title="1">{
+        if task.DedupKey == nil </span><span class="cov8" title="1">{
+                return d.insertTask(ctx, task)
+        }</span>
+
+        // The conflicting task may finish between a skipped insert and the select
+        // that looks for it, in which case the insert is attempted once more.
+        <span class="cov8" title="1">const maxAttempts = 2
+
+        for range maxAttempts </span><span class="cov8" title="1">{
+                insertedTask, err := d.insertUniqueTask(ctx, task)
+                if err != nil </span><span class="cov8" title="1">{
+                        return nil, err
+                }</span>
+
+                <span class="cov8" title="1">if insertedTask != nil </span><span class="cov8" title="1">{
+                        return insertedTask, nil
+                }</span>
+
+                <span class="cov8" title="1">existingTask, err := d.selectOpenTaskByDedupKey(ctx, task.Type, *task.DedupKey)
+                if err != nil </span><span class="cov8" title="1">{
+                        return nil, err
+                }</span>
+
+                <span class="cov8" title="1">if existingTask != nil </span><span class="cov8" title="1">{
+                        return existingTask, fmt.Errorf("%w: type %q, dedup key %q", tasq.ErrDuplicateTask, task.Type, *task.DedupKey)
+                }</span>
+        }
+
+        <span class="cov8" title="1">return nil, errDedupSubmitExhausted</span>
+}
+
+func (d *Repository) insertTask(ctx context.Context, task *tasq.Task) (*tasq.Task, error) <span class="cov8" title="1">{
+        var (
+                postgresTask = newFromTask(task)
+                sqlTemplate  = `INSERT INTO {{.tableName}} 
+                                (id, type, args, queue, priority, status, max_receives, created_at, visible_at) 
+                        VALUES 
+                                (:id, :type, :args, :queue, :priority, :status, :maxReceives, :createdAt, :visibleAt)
+                        RETURNING *;`
+                stmt = d.prepareWithTableName(sqlTemplate)
+        )
+
+        defer d.closeStmt(stmt)
+
+        err := stmt.
+                QueryRowContext(ctx, insertParameters(postgresTask)).
+                StructScan(postgresTask)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteInsert, err)
+        }</span>
+
+        <span class="cov8" title="1">return postgresTask.toTask(), nil</span>
+}
+
+// insertUniqueTask inserts a task carrying a dedup key. It returns a nil task
+// and a nil error if the insert was skipped because of a conflicting open task.
+func (d *Repository) insertUniqueTask(ctx context.Context, task *tasq.Task) (*tasq.Task, error) <span class="cov8" title="1">{
+        var (
+                postgresTask = newFromTask(task)
+                sqlTemplate  = `INSERT INTO {{.tableName}} 
+                                (id, type, args, queue, priority, status, max_receives, created_at, visible_at, dedup_key) 
+                        VALUES 
+                                (:id, :type, :args, :queue, :priority, :status, :maxReceives, :createdAt, :visibleAt, :dedupKey)
+                        ON CONFLICT ("type", "dedup_key") WHERE {{.predicate}} DO NOTHING
+                        RETURNING *;`
+                stmt = d.prepareWithTableName(interpolateSQL(sqlTemplate, map[string]any{
+                        "tableName": "{{.tableName}}",
+                        "predicate": dedupIndexPredicate(),
+                }))
+        )
+
+        defer d.closeStmt(stmt)
+
+        parameters := insertParameters(postgresTask)
+        parameters["dedupKey"] = postgresTask.DedupKey
+
+        err := stmt.
+                QueryRowContext(ctx, parameters).
+                StructScan(postgresTask)
+        if errors.Is(err, sql.ErrNoRows) </span><span class="cov8" title="1">{
+                return nil, nil //nolint:nilnil // nothing was inserted, signalled to the caller by the nil task
+        }</span>
+
+        <span class="cov8" title="1">if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteInsert, err)
+        }</span>
+
+        <span class="cov8" title="1">return postgresTask.toTask(), nil</span>
+}
+
+// selectOpenTaskByDedupKey returns the open task holding the supplied type and dedup key,
+// or nil without an error if there is none.
+func (d *Repository) selectOpenTaskByDedupKey(ctx context.Context, taskType, dedupKey string) (*tasq.Task, error) <span class="cov8" title="1">{
+        var (
+                existingTask = new(postgresTask)
+                sqlTemplate  = `SELECT * FROM {{.tableName}}
+                        WHERE
+                                "type" = :type AND
+                                "dedup_key" = :dedupKey AND
+                                "status" = ANY(:statuses)
+                        LIMIT 1;`
+                stmt = d.prepareWithTableName(sqlTemplate)
+        )
+
+        defer d.closeStmt(stmt)
+
+        err := stmt.
+                QueryRowContext(ctx, map[string]any{
+                        "type":     taskType,
+                        "dedupKey": dedupKey,
+                        "statuses": pq.Array(tasq.GetTaskStatuses(tasq.OpenTasks)),
+                }).
+                StructScan(existingTask)
+        if errors.Is(err, sql.ErrNoRows) </span><span class="cov8" title="1">{
+                return nil, nil //nolint:nilnil // no open task found, signalled to the caller by the nil task
+        }</span>
+
+        <span class="cov8" title="1">if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("%w: %w", errFailedToExecuteSelect, err)
+        }</span>
+
+        <span class="cov8" title="1">return existingTask.toTask(), nil</span>
+}
+
+func insertParameters(task *postgresTask) map[string]any <span class="cov8" title="1">{
+        return map[string]any{
+                "id":          task.ID,
+                "type":        task.Type,
+                "args":        task.Args,
+                "queue":       task.Queue,
+                "priority":    task.Priority,
+                "status":      task.Status,
+                "maxReceives": task.MaxReceives,
+                "createdAt":   task.CreatedAt,
+                "visibleAt":   task.VisibleAt,
+        }
+}</span>
+
+// DeleteTask removes the supplied task from the queue.
+func (d *Repository) DeleteTask(ctx context.Context, task *tasq.Task, safeDelete bool) error <span class="cov8" title="1">{
+        var (
+                conditions = []string{
+                        `"id" = :taskID`,
+                }
+                parameters = map[string]any{
+                        "taskID": task.ID,
+                }
+        )
+
+        if safeDelete </span><span class="cov8" title="1">{
+                d.applySafeDeleteConditions(&amp;conditions, &amp;parameters)
+        }</span>
+
+        <span class="cov8" title="1">sqlTemplate := `DELETE FROM {{.tableName}} WHERE ` + strings.Join(conditions, ` AND `) + `;`
+
+        _, err := d.prepareWithTableName(sqlTemplate).ExecContext(ctx, parameters)
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", errFailedToExecuteDelete, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// RequeueTask marks a task as new, so it can be picked up again.
+//
+// Requeueing a finished task that carries a dedup key fails with an error wrapping
+// tasq.ErrDuplicateTask if another open task has since claimed the same type and key.
+func (d *Repository) RequeueTask(ctx context.Context, task *tasq.Task) (*tasq.Task, error) <span class="cov8" title="1">{
+        var (
+                updatedTask = new(postgresTask)
+                sqlTemplate = `UPDATE {{.tableName}} SET
+                                "status" = :status
+                        WHERE
+                                "id" = :taskID
+                        RETURNING *;`
+                stmt = d.prepareWithTableName(sqlTemplate)
+        )
+
+        err := stmt.
+                QueryRowContext(ctx, map[string]any{
+                        "status": tasq.StatusNew,
+                        "taskID": task.ID,
+                }).
+                StructScan(updatedTask)
+        if err != nil </span><span class="cov8" title="1">{
+                var pqErr *pq.Error
+                if errors.As(err, &amp;pqErr) &amp;&amp; pqErr.Code == pgUniqueViolation </span><span class="cov8" title="1">{
+                        return nil, fmt.Errorf("%w: %w: %w", errFailedToExecuteUpdate, tasq.ErrDuplicateTask, err)
+                }</span>
+
+                <span class="cov8" title="1">return nil, fmt.Errorf("%w: %w", errFailedToExecuteUpdate, err)</span>
+        }
+
+        <span class="cov8" title="1">return updatedTask.toTask(), err</span>
+}
+
+// CountTasks returns the number of tasks in the queue based on the supplied filters.
+func (d *Repository) CountTasks(ctx context.Context, taskStatuses []tasq.TaskStatus, taskTypes, queues []string) (int64, error) <span class="cov8" title="1">{
+        var (
+                count                   int64
+                sqlTemplate, parameters = d.buildCountSQLTemplate(taskStatuses, taskTypes, queues)
+                stmt                    = d.prepareWithTableName(sqlTemplate)
+        )
+
+        err := stmt.GetContext(ctx, &amp;count, parameters)
+        if err != nil &amp;&amp; !errors.Is(err, sql.ErrNoRows) </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("failed to count tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return count, nil</span>
+}
+
+// ScanTasks returns a list of tasks in the queue based on the supplied filters.
+func (d *Repository) ScanTasks(ctx context.Context, taskStatuses []tasq.TaskStatus, taskTypes, queues []string, ordering tasq.Ordering, scanLimit int) ([]*tasq.Task, error) <span class="cov8" title="1">{
+        var (
+                scannedTasks            []*postgresTask
+                sqlTemplate, parameters = d.buildScanSQLTemplate(taskStatuses, taskTypes, queues, ordering, scanLimit)
+                stmt                    = d.prepareWithTableName(sqlTemplate)
+        )
+
+        err := stmt.SelectContext(ctx, &amp;scannedTasks, parameters)
+        if err != nil &amp;&amp; !errors.Is(err, sql.ErrNoRows) </span><span class="cov8" title="1">{
+                return []*tasq.Task{}, fmt.Errorf("failed to scan tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return postgresTasksToTasks(scannedTasks), nil</span>
+}
+
+// PurgeTasks removes all tasks from the queue based on the supplied filters.
+func (d *Repository) PurgeTasks(ctx context.Context, taskStatuses []tasq.TaskStatus, taskTypes, queues []string, safeDelete bool) (int64, error) <span class="cov8" title="1">{
+        var (
+                sqlTemplate, parameters = d.buildPurgeSQLTemplate(taskStatuses, taskTypes, queues, safeDelete)
+                stmt                    = d.prepareWithTableName(sqlTemplate)
+        )
+
+        result, err := stmt.ExecContext(ctx, parameters)
+        if err != nil &amp;&amp; !errors.Is(err, sql.ErrNoRows) </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("failed to purge tasks: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">rowsAffected, err := result.RowsAffected()
+        if err != nil </span><span class="cov8" title="1">{
+                return 0, fmt.Errorf("failed to get number of affected rows: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return rowsAffected, nil</span>
+}
+
+func (d *Repository) buildCountSQLTemplate(taskStatuses []tasq.TaskStatus, taskTypes, queues []string) (string, map[string]any) <span class="cov8" title="1">{
+        var (
+                conditions, parameters = d.buildFilterConditions(taskStatuses, taskTypes, queues)
+                sqlTemplate            = `SELECT COUNT(*) FROM {{.tableName}}`
+        )
+
+        if len(conditions) &gt; 0 </span><span class="cov8" title="1">{
+                sqlTemplate += ` WHERE ` + strings.Join(conditions, " AND ")
+        }</span>
+
+        <span class="cov8" title="1">return sqlTemplate, parameters</span>
+}
+
+func (d *Repository) buildScanSQLTemplate(taskStatuses []tasq.TaskStatus, taskTypes, queues []string, ordering tasq.Ordering, scanLimit int) (string, map[string]any) <span class="cov8" title="1">{
+        var (
+                conditions, parameters = d.buildFilterConditions(taskStatuses, taskTypes, queues)
+                sqlTemplate            = `SELECT * FROM {{.tableName}}`
+        )
+
+        if len(conditions) &gt; 0 </span><span class="cov8" title="1">{
+                sqlTemplate += ` WHERE ` + strings.Join(conditions, " AND ")
+        }</span>
+
+        <span class="cov8" title="1">sqlTemplate += ` ORDER BY :scanOrdering LIMIT :limit;`
+
+        parameters["scanOrdering"] = pq.Array(getOrderingDirectives(ordering))
+        parameters["limit"] = scanLimit
+
+        return sqlTemplate, parameters</span>
+}
+
+func (d *Repository) buildPurgeSQLTemplate(taskStatuses []tasq.TaskStatus, taskTypes, queues []string, safeDelete bool) (string, map[string]any) <span class="cov8" title="1">{
+        var (
+                conditions, parameters = d.buildFilterConditions(taskStatuses, taskTypes, queues)
+                sqlTemplate            = `DELETE FROM {{.tableName}}`
+        )
+
+        if safeDelete </span><span class="cov8" title="1">{
+                d.applySafeDeleteConditions(&amp;conditions, &amp;parameters)
+        }</span>
+
+        <span class="cov8" title="1">if len(conditions) &gt; 0 </span><span class="cov8" title="1">{
+                sqlTemplate += ` WHERE ` + strings.Join(conditions, " AND ")
+        }</span>
+
+        <span class="cov8" title="1">return sqlTemplate + `;`, parameters</span>
+}
+
+func (d *Repository) applySafeDeleteConditions(conditions *[]string, parameters *map[string]any) <span class="cov8" title="1">{
+        *conditions = append(*conditions, `(
+                        (
+                                "visible_at" &lt;= :visibleAt
+                        ) OR (
+                                "status" = ANY(:statuses) AND 
+                                "visible_at" &gt; :visibleAt
+                        )
+                )`)
+        (*parameters)["statuses"] = pq.Array([]tasq.TaskStatus{tasq.StatusNew})
+        (*parameters)["visibleAt"] = time.Now()
+}</span>
+
+func (d *Repository) buildFilterConditions(taskStatuses []tasq.TaskStatus, taskTypes, queues []string) ([]string, map[string]any) <span class="cov8" title="1">{
+        var (
+                conditions []string
+                parameters = make(map[string]any)
+        )
+
+        if len(taskStatuses) &gt; 0 </span><span class="cov8" title="1">{
+                conditions = append(conditions, `"status" = ANY(:filterStatuses)`)
+                parameters["filterStatuses"] = pq.Array(taskStatuses)
+        }</span>
+
+        <span class="cov8" title="1">if len(taskTypes) &gt; 0 </span><span class="cov8" title="1">{
+                conditions = append(conditions, `"type" = ANY(:filterTypes)`)
+                parameters["filterTypes"] = pq.Array(taskTypes)
+        }</span>
+
+        <span class="cov8" title="1">if len(queues) &gt; 0 </span><span class="cov8" title="1">{
+                conditions = append(conditions, `"queue" = ANY(:filterQueues)`)
+                parameters["filterQueues"] = pq.Array(queues)
+        }</span>
+
+        <span class="cov8" title="1">return conditions, parameters</span>
+}
+
+func (d *Repository) tableNameWithSchema() string <span class="cov8" title="1">{
+        if d.schemaName != nil </span><span class="cov8" title="1">{
+                return fmt.Sprintf("%s.%s", *d.schemaName, d.tableName)
+        }</span>
+
+        <span class="cov8" title="1">return d.tableName</span>
+}
+
+func (d *Repository) migrateStatus(ctx context.Context, tx *sqlx.Tx) error <span class="cov8" title="1">{
+        var (
+                sqlTemplate = `DO $$
+                        BEGIN
+                                IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = '{{.statusTypeName}}') THEN
+                                        CREATE TYPE {{.statusTypeName}} AS ENUM ({{.enumValues}});
+                                END IF;
+                        END$$;`
+                query = interpolateSQL(sqlTemplate, map[string]any{
+                        "statusTypeName": d.statusTypeName,
+                        "enumValues":     sliceToPostgreSQLValueList(tasq.GetTaskStatuses(tasq.AllTasks)),
+                })
+        )
+
+        _, err := tx.ExecContext(ctx, query)
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", errFailedToExecuteCreateType, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func (d *Repository) migrateSchema(ctx context.Context, tx *sqlx.Tx) error <span class="cov8" title="1">{
+        if d.schemaName == nil </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+
+        <span class="cov8" title="1">const sqlSchemaTemplate = `CREATE SCHEMA IF NOT EXISTS {{.schemaName}};`
+
+        query := interpolateSQL(sqlSchemaTemplate, map[string]any{
+                "schemaName": *d.schemaName,
+        })
+
+        _, err := tx.ExecContext(ctx, query)
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", errFailedToExecuteCreateTable, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func (d *Repository) migrateTable(ctx context.Context, tx *sqlx.Tx) error <span class="cov8" title="1">{
+        const sqlTemplate = `CREATE TABLE IF NOT EXISTS {{.tableName}} (
+                        "id" UUID NOT NULL PRIMARY KEY,
+                        "type" TEXT NOT NULL,
+                        "dedup_key" TEXT,
+                        "args" BYTEA NOT NULL,
+                        "queue" TEXT NOT NULL,
+                        "priority" SMALLINT NOT NULL,
+                        "status" {{.statusTypeName}} NOT NULL,
+                        "receive_count" INTEGER NOT NULL DEFAULT 0,
+                        "max_receives" INTEGER NOT NULL DEFAULT 0,
+                        "last_error" TEXT,
+                        "created_at" TIMESTAMPTZ NOT NULL DEFAULT '0001-01-01 00:00:00.000000',
+                        "started_at" TIMESTAMPTZ,
+                        "finished_at" TIMESTAMPTZ,
+                        "visible_at" TIMESTAMPTZ NOT NULL DEFAULT '0001-01-01 00:00:00.000000'
+                );`
+
+        query := interpolateSQL(sqlTemplate, map[string]any{
+                "tableName":      d.tableNameWithSchema(),
+                "statusTypeName": d.statusTypeName,
+        })
+
+        _, err := tx.ExecContext(ctx, query)
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", errFailedToExecuteCreateTable, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// lockMigration takes a transaction-scoped advisory lock so that several instances
+// migrating at the same time are serialized instead of racing on the DDL statements.
+func (d *Repository) lockMigration(ctx context.Context, tx *sqlx.Tx) error <span class="cov8" title="1">{
+        _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1));`, migrationLockKey)
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", errFailedToAcquireLock, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// dedupIndexPredicate is the WHERE clause shared by the partial unique index
+// and the ON CONFLICT arbiter inference, which must match it exactly.
+func dedupIndexPredicate() string <span class="cov8" title="1">{
+        return interpolateSQL(`"dedup_key" IS NOT NULL AND "status" IN ({{.openStatuses}})`, map[string]any{
+                "openStatuses": sliceToPostgreSQLValueList(tasq.GetTaskStatuses(tasq.OpenTasks)),
+        })
+}</span>
+
+// migrateDedupIndex creates the partial unique index enforcing dedup key uniqueness
+// among open tasks. The dedup_key column itself is part of the table definition; tables
+// created by versions before v1.2.0 must be altered by hand (see UPGRADING.md), in which
+// case this fails because the column is missing.
+func (d *Repository) migrateDedupIndex(ctx context.Context, tx *sqlx.Tx) error <span class="cov8" title="1">{
+        const indexTemplate = `CREATE UNIQUE INDEX IF NOT EXISTS {{.indexName}} ON {{.tableName}} ("type", "dedup_key") WHERE {{.predicate}};`
+
+        query := interpolateSQL(indexTemplate, map[string]any{
+                "tableName": d.tableNameWithSchema(),
+                "indexName": d.tableName + "_open_dedup_key_idx",
+                "predicate": dedupIndexPredicate(),
+        })
+
+        if _, err := tx.ExecContext(ctx, query); err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("%w: %w", errFailedToExecuteCreateIndex, err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func (d *Repository) prepareWithTableName(sqlTemplate string) *sqlx.NamedStmt <span class="cov8" title="1">{
+        query := interpolateSQL(sqlTemplate, map[string]any{
+                "tableName": d.tableNameWithSchema(),
+        })
+
+        namedStmt, err := d.db.PrepareNamed(query)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">return namedStmt</span>
+}
+
+type closeableStmt interface {
+        Close() error
+}
+
+func (d *Repository) closeStmt(stmt closeableStmt) <span class="cov8" title="1">{
+        if err := stmt.Close(); err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+}
+
+func getOrderingDirectives(ordering tasq.Ordering) []string <span class="cov8" title="1">{
+        var (
+                OrderingCreatedAtFirst = []string{"created_at ASC", "priority DESC"}
+                OrderingPriorityFirst  = []string{"priority DESC", "created_at ASC"}
+        )
+
+        if orderingDirectives, ok := map[tasq.Ordering][]string{
+                tasq.OrderingCreatedAtFirst: OrderingCreatedAtFirst,
+                tasq.OrderingPriorityFirst:  OrderingPriorityFirst,
+        }[ordering]; ok </span><span class="cov8" title="1">{
+                return orderingDirectives
+        }</span>
+
+        <span class="cov8" title="1">return OrderingCreatedAtFirst</span>
+}
+
+func sliceToPostgreSQLValueList[T any](slice []T) string <span class="cov8" title="1">{
+        stringSlice := make([]string, 0, len(slice))
+
+        for _, s := range slice </span><span class="cov8" title="1">{
+                stringSlice = append(stringSlice, fmt.Sprint(s))
+        }</span>
+
+        <span class="cov8" title="1">return fmt.Sprintf("'%s'", strings.Join(stringSlice, "','"))</span>
+}
+
+func statusTypeName(prefix string) string <span class="cov8" title="1">{
+        const statusTypeName = "task_status"
+
+        if len(prefix) &gt; 0 </span><span class="cov8" title="1">{
+                return prefix + "_" + statusTypeName
+        }</span>
+
+        <span class="cov8" title="1">return statusTypeName</span>
+}
+
+func interpolateSQL(sql string, params map[string]any) string <span class="cov8" title="1">{
+        template, err := template.New("sql").Parse(sql)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">var outputBuffer bytes.Buffer
+
+        err = template.Execute(&amp;outputBuffer, params)
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+
+        <span class="cov8" title="1">return outputBuffer.String()</span>
+}
+</pre>
+		
+		<pre class="file" id="file10" style="display: none">package postgres
+
+import (
+        "database/sql"
+        "time"
+
+        "github.com/google/uuid"
+        "github.com/greencoda/tasq"
+)
+
+type postgresTask struct {
+        ID           uuid.UUID       `db:"id"`
+        Type         string          `db:"type"`
+        Args         []byte          `db:"args"`
+        Queue        string          `db:"queue"`
+        Priority     int16           `db:"priority"`
+        Status       tasq.TaskStatus `db:"status"`
+        ReceiveCount int32           `db:"receive_count"`
+        MaxReceives  int32           `db:"max_receives"`
+        LastError    sql.NullString  `db:"last_error"`
+        CreatedAt    time.Time       `db:"created_at"`
+        StartedAt    *time.Time      `db:"started_at"`
+        FinishedAt   *time.Time      `db:"finished_at"`
+        VisibleAt    time.Time       `db:"visible_at"`
+        DedupKey     sql.NullString  `db:"dedup_key"`
+}
+
+func newFromTask(task *tasq.Task) *postgresTask <span class="cov8" title="1">{
+        return &amp;postgresTask{
+                ID:           task.ID,
+                Type:         task.Type,
+                Args:         task.Args,
+                Queue:        task.Queue,
+                Priority:     task.Priority,
+                Status:       task.Status,
+                ReceiveCount: task.ReceiveCount,
+                MaxReceives:  task.MaxReceives,
+                LastError:    stringToSQLNullString(task.LastError),
+                CreatedAt:    task.CreatedAt,
+                StartedAt:    task.StartedAt,
+                FinishedAt:   task.FinishedAt,
+                VisibleAt:    task.VisibleAt,
+                DedupKey:     stringToSQLNullString(task.DedupKey),
+        }
+}</span>
+
+func (t *postgresTask) toTask() *tasq.Task <span class="cov8" title="1">{
+        return &amp;tasq.Task{
+                ID:           t.ID,
+                Type:         t.Type,
+                Args:         t.Args,
+                Queue:        t.Queue,
+                Priority:     t.Priority,
+                Status:       t.Status,
+                ReceiveCount: t.ReceiveCount,
+                MaxReceives:  t.MaxReceives,
+                LastError:    parseNullableString(t.LastError),
+                CreatedAt:    t.CreatedAt,
+                StartedAt:    t.StartedAt,
+                FinishedAt:   t.FinishedAt,
+                VisibleAt:    t.VisibleAt,
+                DedupKey:     parseNullableString(t.DedupKey),
+        }
+}</span>
+
+func postgresTasksToTasks(postgresTasks []*postgresTask) []*tasq.Task <span class="cov8" title="1">{
+        tasks := make([]*tasq.Task, len(postgresTasks))
+
+        for i, postgresTask := range postgresTasks </span><span class="cov8" title="1">{
+                tasks[i] = postgresTask.toTask()
+        }</span>
+
+        <span class="cov8" title="1">return tasks</span>
+}
+
+func stringToSQLNullString(input *string) sql.NullString <span class="cov8" title="1">{
+        if input == nil </span><span class="cov8" title="1">{
+                return sql.NullString{
+                        String: "",
+                        Valid:  false,
+                }
+        }</span>
+
+        <span class="cov8" title="1">return sql.NullString{
+                String: *input,
+                Valid:  true,
+        }</span>
+}
+
+func parseNullableString(input sql.NullString) *string <span class="cov8" title="1">{
+        if !input.Valid </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+
+        <span class="cov8" title="1">return &amp;input.String</span>
+}
+</pre>
+		
+		<pre class="file" id="file11" style="display: none">package tasq
+
+import (
+        "bytes"
+        "encoding/gob"
+        "errors"
+        "fmt"
+        "time"
+
+        "github.com/google/uuid"
+)
+
+// TaskStatus is an enum type describing the status a task is currently in.
+type TaskStatus string
+
+// The collection of possible task statuses.
+const (
+        StatusNew        TaskStatus = "NEW"
+        StatusEnqueued   TaskStatus = "ENQUEUED"
+        StatusInProgress TaskStatus = "IN_PROGRESS"
+        StatusSuccessful TaskStatus = "SUCCESSFUL"
+        StatusFailed     TaskStatus = "FAILED"
+)
+
+// TaskStatusGroup is an enum type describing the key used in the
+// map of TaskStatuses which groups them for different purposes.
+type TaskStatusGroup int
+
+// The collection of possible task status groupings.
+const (
+        AllTasks TaskStatusGroup = iota
+        OpenTasks
+        FinishedTasks
+)
+
+// GetTaskStatuses returns a slice of TaskStatuses based on the TaskStatusGroup
+// passed as an argument.
+func GetTaskStatuses(taskStatusGroup TaskStatusGroup) []TaskStatus <span class="cov8" title="1">{
+        if selected, ok := map[TaskStatusGroup][]TaskStatus{
+                AllTasks: {
+                        StatusNew,
+                        StatusEnqueued,
+                        StatusInProgress,
+                        StatusSuccessful,
+                        StatusFailed,
+                },
+                OpenTasks: {
+                        StatusNew,
+                        StatusEnqueued,
+                        StatusInProgress,
+                },
+                FinishedTasks: {
+                        StatusSuccessful,
+                        StatusFailed,
+                },
+        }[taskStatusGroup]; ok </span><span class="cov8" title="1">{
+                return selected
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+// Task is the struct used to represent an atomic task managed by tasq.
+type Task struct {
+        ID           uuid.UUID
+        Type         string
+        Args         []byte
+        Queue        string
+        Priority     int16
+        Status       TaskStatus
+        ReceiveCount int32
+        MaxReceives  int32
+        LastError    *string
+        CreatedAt    time.Time
+        StartedAt    *time.Time
+        FinishedAt   *time.Time
+        VisibleAt    time.Time
+
+        // DedupKey is an optional de-duplication key. While a task with the same
+        // (Type, DedupKey) pair is open (NEW, ENQUEUED or IN_PROGRESS), submitting
+        // another one returns the existing task together with ErrDuplicateTask.
+        // A nil DedupKey disables de-duplication for the task.
+        // Supported by the PostgreSQL and MySQL repositories.
+        DedupKey *string
+}
+
+// ErrDuplicateTask is returned (wrapped) by task submission when a task with the
+// same type and dedup key is still open. The existing open task is returned
+// alongside the error, so callers should check it with errors.Is.
+var ErrDuplicateTask = errors.New("duplicate task")
+
+// NewTask creates a new Task struct based on the supplied arguments required to define it.
+func NewTask(taskType string, taskArgs any, queue string, priority int16, maxReceives int32) (*Task, error) <span class="cov8" title="1">{
+        taskID, err := uuid.NewRandom()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, fmt.Errorf("failed to generate new task ID: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">encodedArgs, err := encodeTaskArgs(taskArgs)
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">return &amp;Task{
+                ID:           taskID,
+                Type:         taskType,
+                Args:         encodedArgs,
+                Queue:        queue,
+                Priority:     priority,
+                Status:       StatusNew,
+                ReceiveCount: 0,
+                MaxReceives:  maxReceives,
+                LastError:    nil,
+                CreatedAt:    time.Now(),
+                StartedAt:    nil,
+                FinishedAt:   nil,
+                VisibleAt:    time.Time{},
+        }, nil</span>
+}
+
+// WithDedupKey sets the de-duplication key of the task and returns the task
+// to allow chaining. An empty key clears the dedup key.
+func (t *Task) WithDedupKey(key string) *Task <span class="cov8" title="1">{
+        if key == "" </span><span class="cov8" title="1">{
+                t.DedupKey = nil
+
+                return t
+        }</span>
+
+        <span class="cov8" title="1">t.DedupKey = &amp;key
+
+        return t</span>
+}
+
+// IsLastReceive returns true if the task has reached its maximum number of receives.
+func (t *Task) IsLastReceive() bool <span class="cov8" title="1">{
+        return t.ReceiveCount &gt;= t.MaxReceives
+}</span>
+
+// SetVisibility sets the time at which the task will become visible again.
+func (t *Task) SetVisibility(visibleAt time.Time) <span class="cov8" title="1">{
+        t.VisibleAt = visibleAt
+}</span>
+
+// UnmarshalArgs decodes the task arguments into the passed target interface.
+func (t *Task) UnmarshalArgs(target any) error <span class="cov8" title="1">{
+        var (
+                buffer  = bytes.NewBuffer(t.Args)
+                decoder = gob.NewDecoder(buffer)
+        )
+
+        if err := decoder.Decode(target); err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("failed to decode task arguments: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func encodeTaskArgs(taskArgs any) ([]byte, error) <span class="cov8" title="1">{
+        var (
+                buffer  bytes.Buffer
+                encoder = gob.NewEncoder(&amp;buffer)
+        )
+
+        err := encoder.Encode(taskArgs)
+        if err != nil </span><span class="cov8" title="1">{
+                return []byte{}, fmt.Errorf("failed to encode task arguments: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return buffer.Bytes(), nil</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
